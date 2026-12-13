@@ -22,5 +22,5 @@ Without a `.env` it runs in demo mode: everything stays on that device and shari
 
 ## Deploy
 
-Any static host works (Vercel, Netlify, Cloudflare Pages). Build command `npm run build`, output folder `dist`,
+Hosted on Netlify (see netlify.toml). Any static host works. Build command `npm run build`, output folder `dist`,
 and set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`.
