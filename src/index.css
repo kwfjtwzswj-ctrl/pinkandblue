@@ -47,6 +47,19 @@ ul { list-style: none; margin: 0; padding: 0; }
 .list-row > svg { color: var(--faint); flex: none; }
 .list-name { display: block; font-size: 17px; font-weight: 600; overflow-wrap: anywhere; }
 .meta { display: block; font-size: 13px; color: var(--muted); margin-top: 3px; }
+.job-tiles { display: flex; gap: 10px; margin-bottom: 12px; }
+.job-tile {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: 64px; padding: 10px 12px 10px 14px;
+  border: 1.5px solid #E4E4E7; border-radius: 14px; color: var(--ink); text-decoration: none;
+}
+.job-tile.pink { border-color: color-mix(in srgb, var(--pink) 35%, #fff); }
+.job-tile.blue { border-color: color-mix(in srgb, var(--blue) 35%, #fff); }
+.job-tile > svg { color: var(--faint); flex: none; }
+.job-tile-name { display: block; font-size: 15px; font-weight: 600; }
+.job-tile .meta { margin-top: 2px; }
+.task-list { display: inline-block; width: 100%; font-size: 12px; color: var(--muted); margin-top: 2px; }
+.done .task-list { text-decoration: none; }
+.jobs-screen .tasks { padding-bottom: calc(env(safe-area-inset-bottom) + 24px); }
 .row-btns { display: flex; flex-wrap: wrap; gap: 4px 20px; margin-top: 12px; }
 
 .text-btn { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; font-size: 15px; font-weight: 600; color: var(--pink); align-self: flex-start; }
