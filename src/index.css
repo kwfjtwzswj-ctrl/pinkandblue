@@ -112,6 +112,28 @@ legend { font-size: 13px; font-weight: 600; color: var(--ink2); margin-bottom: 6
 .add-bar input { flex: 1; min-width: 0; height: 44px; padding: 0 16px; border: none; border-radius: 22px; background: var(--soft); font-size: 16px; outline: none; }
 .add-bar input::placeholder { color: var(--muted); }
 .add-btn { width: 44px; height: 44px; border-radius: 50%; background: var(--ink); color: #fff; display: flex; align-items: center; justify-content: center; flex: none; }
+.chips-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+.chips-row .chips { margin-bottom: 0; }
+.select-btn { align-self: center; gap: 6px; }
+.task.selecting { padding: 0; }
+.select-row { display: flex; align-items: center; width: 100%; min-height: 52px; text-align: left; }
+.pick-box {
+  width: 22px; height: 22px; margin: 0 11px 0 1px; border-radius: 6px; border: 2px solid var(--faint); flex: none;
+  display: flex; align-items: center; justify-content: center; color: #fff;
+}
+.picked .pick-box { background: var(--ink); border-color: var(--ink); }
+.task.picked { background: var(--soft); margin: 0 -8px; padding: 0 8px; }
+.bulk-bar {
+  display: flex; flex-direction: column; gap: 10px; padding: 12px 0 calc(env(safe-area-inset-bottom) + 14px);
+  border-top: 1px solid var(--line); background: #fff;
+}
+.bulk-head { display: flex; align-items: center; justify-content: space-between; }
+.bulk-count { font-size: 15px; font-weight: 600; }
+.bulk-head .link-btn { min-height: 32px; }
+.bulk-date { flex: 1; display: flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 600; color: var(--ink2); }
+.bulk-date input { flex: 1; min-width: 0; height: 44px; padding: 0 12px; border: 1.5px solid #E4E4E7; border-radius: 12px; background: #fff; font-size: 16px; }
+.bulk-bar .text-btn { align-self: center; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .add-bar.pink .add-btn { background: var(--pink); } .add-bar.blue .add-btn { background: var(--blue); }
 
 .scrim { position: fixed; inset: 0; background: rgba(24,24,27,.35); display: flex; align-items: flex-end; justify-content: center; z-index: 10; }

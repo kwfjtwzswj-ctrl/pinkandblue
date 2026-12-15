@@ -12,6 +12,7 @@ const Icon = ({ d, size = 20, width = 2.2 }: { d: string; size?: number; width?:
 const I = {
   plus: 'M12 5v14M5 12h14', back: 'M15 6l-6 6 6 6', next: 'M9 6l6 6-6 6', close: 'M6 6l12 12M18 6L6 18',
   check: 'M5 12.5l4.5 4.5L19 7.5', more: 'M5 12h.01M12 12h.01M19 12h.01',
+  select: 'M9 11l3 3 8-8M20 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11',
   link: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
 }
 
@@ -242,6 +243,8 @@ function ListScreen({ id }: { id: string }) {
   const [share, setShare] = useState(false)
   const [menu, setMenu] = useState(false)
   const [editing, setEditing] = useState<Task | null>(null)
+  const [selecting, setSelecting] = useState(false)
+  const [selected, setSelected] = useState<Set<string>>(new Set())
   const all = useMemo(() => Object.values(s.tasks).filter(t => t.list_id === id), [s.tasks, id])
   if (!list) {
     return <main className="screen"><button className="back" onClick={() => go('#/')}><Icon d={I.back} size={22} />Lists</button><p className="note">{s.ready ? 'This list is gone, or you are no longer on it.' : 'Loading…'}</p></main>
@@ -256,6 +259,18 @@ function ListScreen({ id }: { id: string }) {
     store.addTask(id, draft.trim(), filter === 'all' ? null : filter); setDraft('')
   }
   const isOwner = list.owner === s.userId
+  const visible = showDone ? [...open, ...done] : open
+  const picked = visible.filter(t => selected.has(t.id))
+  const toggle = (t: Task) => setSelected(prev => {
+    const next = new Set(prev)
+    if (next.has(t.id)) next.delete(t.id); else next.add(t.id)
+    return next
+  })
+  const startSelect = () => { setSelected(new Set()); setSelecting(true) }
+  const stopSelect = () => { setSelecting(false); setSelected(new Set()) }
+  const rowProps = (t: Task) => selecting
+    ? { t, selected: selected.has(t.id), onSelect: () => toggle(t), onEdit: () => toggle(t) }
+    : { t, onEdit: () => setEditing(t) }
   return (
     <main className="screen list-screen">
       <header className="top">
@@ -269,27 +284,37 @@ function ListScreen({ id }: { id: string }) {
         </span>
       </header>
       <h1>{list.name}</h1>
-      <div className="chips" role="group" aria-label="Show">
-        {(['all', 'pink', 'blue'] as Filter[]).map(f => (
-          <button key={f} className={`chip ${f} ${filter === f ? 'on' : ''}`} aria-pressed={filter === f} onClick={() => setFilter(f)}>
-            <span className="dot" />{f === 'all' ? 'All' : f === 'pink' ? 'Pink' : 'Blue'}
-          </button>
-        ))}
+      <div className="chips-row">
+        <div className="chips" role="group" aria-label="Show">
+          {(['all', 'pink', 'blue'] as Filter[]).map(f => (
+            <button key={f} className={`chip ${f} ${filter === f ? 'on' : ''}`} aria-pressed={filter === f} onClick={() => setFilter(f)}>
+              <span className="dot" />{f === 'all' ? 'All' : f === 'pink' ? 'Pink' : 'Blue'}
+            </button>
+          ))}
+        </div>
+        {selecting
+          ? <button className="text-btn select-btn" onClick={stopSelect}>Done</button>
+          : all.length > 0 && <button className="text-btn muted select-btn" onClick={startSelect}><Icon d={I.select} size={18} />Select</button>}
       </div>
       <div className="tasks">
-        <ul>{open.map(t => <TaskRow key={t.id} t={t} onEdit={() => setEditing(t)} />)}</ul>
+        <ul>{open.map(t => <TaskRow key={t.id} {...rowProps(t)} />)}</ul>
         {open.length === 0 && <p className="note">{filter === 'all' ? 'Nothing to do. Add something below.' : `No ${filter} jobs right now.`}</p>}
         {done.length > 0 && (
           <button className="text-btn muted" aria-expanded={showDone} onClick={() => setShowDone(!showDone)}>
             {showDone ? 'Hide completed' : 'Show completed'} ({done.length})
           </button>
         )}
-        {showDone && <ul>{done.map(t => <TaskRow key={t.id} t={t} onEdit={() => setEditing(t)} />)}</ul>}
+        {showDone && <ul>{done.map(t => <TaskRow key={t.id} {...rowProps(t)} />)}</ul>}
       </div>
-      <form className={`add-bar ${filter}`} onSubmit={add}>
-        <input aria-label="New task" placeholder={filter === 'all' ? 'Add a task' : `Add a ${filter} job`} value={draft} onChange={e => setDraft(e.target.value)} enterKeyHint="done" />
-        <button className="add-btn" aria-label="Add task"><Icon d={I.plus} width={2.4} /></button>
-      </form>
+      {selecting ? (
+        <BulkBar picked={picked} allPicked={visible.length > 0 && picked.length === visible.length}
+          onAll={() => setSelected(new Set(picked.length === visible.length ? [] : visible.map(t => t.id)))} />
+      ) : (
+        <form className={`add-bar ${filter}`} onSubmit={add}>
+          <input aria-label="New task" placeholder={filter === 'all' ? 'Add a task' : `Add a ${filter} job`} value={draft} onChange={e => setDraft(e.target.value)} enterKeyHint="done" />
+          <button className="add-btn" aria-label="Add task"><Icon d={I.plus} width={2.4} /></button>
+        </form>
+      )}
       {editing && <TaskSheet t={s.tasks[editing.id] ?? editing} onClose={() => setEditing(null)} />}
       {share && <ShareSheet list={list} onClose={() => setShare(false)} />}
       {menu && <ListMenu list={list} isOwner={isOwner} onClose={() => setMenu(false)} />}
@@ -297,8 +322,20 @@ function ListScreen({ id }: { id: string }) {
   )
 }
 
-function TaskRow({ t, onEdit }: { t: Task; onEdit: () => void }) {
+function TaskRow({ t, onEdit, selected, onSelect }: { t: Task; onEdit: () => void; selected?: boolean; onSelect?: () => void }) {
   const due = dueInfo(t.due)
+  if (onSelect) {
+    return (
+      <li className={`task selecting ${t.done ? 'done' : ''} ${selected ? 'picked' : ''}`}>
+        <button className="select-row" role="checkbox" aria-checked={!!selected} onClick={onSelect}>
+          <span className="pick-box">{selected && <Icon d={I.check} size={13} width={3.2} />}</span>
+          <span className="task-text">{t.text}</span>
+          {due && !t.done && <span className={`due ${due.late ? 'late' : ''}`}>{due.label}</span>}
+          <span className="who-btn" title={whoName(t.who)}><span className={`who ${t.who ?? 'none'}`} /></span>
+        </button>
+      </li>
+    )
+  }
   return (
     <li className={`task ${t.done ? 'done' : ''}`}>
       <button className="check-btn" aria-label={t.done ? `Mark "${t.text}" not done` : `Complete "${t.text}"`} onClick={() => store.toggleTask(t)}>
@@ -313,6 +350,39 @@ function TaskRow({ t, onEdit }: { t: Task; onEdit: () => void }) {
         </button>
       )}
     </li>
+  )
+}
+
+/** Bottom bar shown while selecting tasks: set colour or due date on all of them at once. */
+function BulkBar({ picked, allPicked, onAll }: { picked: Task[]; allPicked: boolean; onAll: () => void }) {
+  const ids = picked.map(t => t.id)
+  const none = ids.length === 0
+  const sameWho = picked.length > 0 && picked.every(t => t.who === picked[0].who) ? picked[0].who : undefined
+  const sameDue = picked.length > 0 && picked.every(t => t.due === picked[0].due) ? picked[0].due : undefined
+  return (
+    <div className="bulk-bar" role="region" aria-label="Edit selected tasks">
+      <div className="bulk-head">
+        <span className="bulk-count" aria-live="polite">{none ? 'Tap tasks to select them' : `${ids.length} selected`}</span>
+        <button className="link-btn" onClick={onAll}>{allPicked ? 'Select none' : 'Select all'}</button>
+      </div>
+      <fieldset className="seg" disabled={none}>
+        <legend className="sr-only">Whose job</legend>
+        {([null, 'pink', 'blue'] as Who[]).map(w => (
+          <button type="button" key={w ?? 'none'} className={`seg-opt ${w ?? 'none'} ${sameWho === w ? 'on' : ''}`} aria-pressed={sameWho === w}
+            onClick={() => store.updateTasks(ids, { who: w })}>
+            <span className="dot" />{w === null ? 'Anyone' : w === 'pink' ? 'Pink' : 'Blue'}
+          </button>
+        ))}
+      </fieldset>
+      <span className="date-row">
+        <label className="bulk-date">
+          <span>Due</span>
+          <input type="date" disabled={none} aria-label="Due date for selected tasks" value={sameDue ?? ''}
+            onChange={e => { if (e.target.value) store.updateTasks(ids, { due: e.target.value }) }} />
+        </label>
+        <button type="button" className="text-btn muted" disabled={none || picked.every(t => !t.due)} onClick={() => store.updateTasks(ids, { due: null })}>Clear date</button>
+      </span>
+    </div>
   )
 }
 
