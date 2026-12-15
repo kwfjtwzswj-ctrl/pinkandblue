@@ -20,6 +20,13 @@ Without a `.env` it runs in demo mode: everything stays on that device and shari
 3. Authentication › URL Configuration: set Site URL to where the app is hosted.
 4. Copy Project URL and anon public key (Project Settings › API) into `.env` or your host's environment variables.
 
+## Home Screen widget (optional)
+
+A Claude Home Screen widget can show the open tasks. It reads them from `/api/widget`
+(`netlify/functions/widget.mjs`), which needs `supabase/widget.sql` run once in the SQL Editor.
+That opens the open tasks' text, colour and due date read-only to anyone with the address.
+To turn it off, run `drop function if exists public.widget_tasks();`.
+
 ## Deploy
 
 Hosted on Netlify (see netlify.toml). Any static host works. Build command `npm run build`, output folder `dist`,
