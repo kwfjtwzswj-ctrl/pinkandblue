@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react'
 import { DEMO, store } from './store'
 import type { Colour, List, Profile, Task, Who } from './types'
+import { DEFAULT_THEME, PRESETS, contrast, loadTheme, sameTheme, saveTheme, type Theme } from './theme'
 
 const useStore = () => useSyncExternalStore(store.subscribe, store.get)
 
@@ -132,6 +133,41 @@ function ProfileForm({ me, onDone }: { me: Profile | null; onDone?: () => void }
   )
 }
 
+// ---------- theme ----------
+/** Background and text colour for this device. Changes apply straight away. */
+function ThemePicker() {
+  const [theme, setTheme] = useState<Theme>(loadTheme)
+  const pick = (t: Theme) => { setTheme(t); saveTheme(t) }
+  const custom = !PRESETS.some(p => sameTheme(p.theme, theme))
+  const lowContrast = contrast(theme.bg, theme.fg) < 4.5
+  return (
+    <fieldset className="stack">
+      <legend>Theme</legend>
+      <div className="themes">
+        {PRESETS.map(p => {
+          const on = sameTheme(p.theme, theme)
+          return (
+            <button type="button" key={p.name} className={`theme-opt ${on ? 'on' : ''}`} aria-pressed={on}
+              style={{ background: p.theme.bg, color: p.theme.fg }} onClick={() => pick(p.theme)}>
+              {p.name}<small>Aa</small>
+            </button>
+          )
+        })}
+      </div>
+      <div className="colour-row">
+        <label className="colour-field">
+          <input type="color" value={theme.bg} onChange={e => pick({ ...theme, bg: e.target.value.toUpperCase() })} />Background
+        </label>
+        <label className="colour-field">
+          <input type="color" value={theme.fg} onChange={e => pick({ ...theme, fg: e.target.value.toUpperCase() })} />Text
+        </label>
+      </div>
+      {lowContrast && <p className="note error" role="status">These two colours are hard to read together. Try a lighter or darker text colour.</p>}
+      {custom && <button type="button" className="text-btn muted" onClick={() => pick(DEFAULT_THEME)}>Reset to Classic</button>}
+    </fieldset>
+  )
+}
+
 // ---------- lists ----------
 function ListsScreen() {
   const s = useStore()
@@ -172,6 +208,7 @@ function ListsScreen() {
       {settings && (
         <Sheet title="You" onClose={() => setSettings(false)}>
           <ProfileForm me={me} onDone={() => setSettings(false)} />
+          <ThemePicker />
           {!DEMO && <p className="note">Signed in as {s.email}</p>}
           <button className="text-btn danger" onClick={() => store.signOut()}>{DEMO ? 'Clear demo data' : 'Sign out'}</button>
         </Sheet>
