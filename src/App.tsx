@@ -230,6 +230,7 @@ function ListsScreen() {
         <button className="icon-btn" aria-label="Settings" onClick={() => setSettings(true)}><Avatar p={me ?? undefined} size={32} /></button>
       </header>
       <h1>Lists</h1>
+      <JobTiles />
       <ul className="lists">
         {lists.map(l => <ListRow key={l.id} l={l} />)}
       </ul>
@@ -256,6 +257,28 @@ function ListsScreen() {
         </Sheet>
       )}
     </main>
+  )
+}
+
+function JobTiles() {
+  const s = useStore()
+  const open = Object.values(s.tasks).filter(t => !t.done && s.lists[t.list_id])
+  return (
+    <nav className="job-tiles" aria-label="Jobs across all lists">
+      {(['pink', 'blue'] as Colour[]).map(c => {
+        const n = open.filter(t => t.who === c).length
+        return (
+          <a key={c} className={`job-tile ${c}`} href={`#/jobs/${c}`}>
+            <span className="dot" />
+            <span className="grow">
+              <span className="job-tile-name">All {c} jobs</span>
+              <span className="meta">{n === 0 ? 'Nothing to do' : `${n} to do`}</span>
+            </span>
+            <Icon d={I.next} size={16} />
+          </a>
+        )
+      })}
+    </nav>
   )
 }
 
@@ -412,14 +435,17 @@ function ListScreen({ id }: { id: string }) {
   )
 }
 
-function TaskRow({ t, onEdit, selected, onSelect }: { t: Task; onEdit: () => void; selected?: boolean; onSelect?: () => void }) {
+function TaskRow({ t, onEdit, listName, selected, onSelect }: { t: Task; onEdit: () => void; listName?: string; selected?: boolean; onSelect?: () => void }) {
   const due = dueInfo(t.due)
   if (onSelect) {
     return (
       <li className={`task selecting ${t.done ? 'done' : ''} ${selected ? 'picked' : ''}`}>
         <button className="select-row" role="checkbox" aria-checked={!!selected} onClick={onSelect}>
           <span className="pick-box">{selected && <Icon d={I.check} size={13} width={3.2} />}</span>
-          <span className="task-text">{t.text}</span>
+          <span className="task-text">
+            {t.text}
+            {listName && <span className="task-list">{listName}</span>}
+          </span>
           {due && !t.done && <span className={`due ${due.late ? 'late' : ''}`}>{due.label}</span>}
           <span className="who-btn" title={whoName(t.who)}><span className={`who ${t.who ?? 'none'}`} /></span>
         </button>
@@ -431,7 +457,10 @@ function TaskRow({ t, onEdit, selected, onSelect }: { t: Task; onEdit: () => voi
       <button className="check-btn" aria-label={t.done ? `Mark "${t.text}" not done` : `Complete "${t.text}"`} onClick={() => store.toggleTask(t)}>
         <span className={`check ${t.who ?? 'none'}`}>{t.done && <Icon d={I.check} size={13} width={3.2} />}</span>
       </button>
-      <button className="task-text" onClick={onEdit}>{t.text}</button>
+      <button className="task-text" onClick={onEdit}>
+        {t.text}
+        {listName && <span className="task-list">{listName}</span>}
+      </button>
       {due && !t.done && <span className={`due ${due.late ? 'late' : ''}`}>{due.label}</span>}
       {!t.done && (
         <button className="who-btn" aria-label={`${whoName(t.who)}. Tap to change`} title={whoName(t.who)}
@@ -473,6 +502,45 @@ function BulkBar({ picked, allPicked, onAll }: { picked: Task[]; allPicked: bool
         <button type="button" className="text-btn muted" disabled={none || picked.every(t => !t.due)} onClick={() => store.updateTasks(ids, { due: null })}>Clear date</button>
       </span>
     </div>
+  )
+}
+
+// ---------- every pink or blue job, across all lists ----------
+function JobsScreen({ colour }: { colour: Colour }) {
+  const s = useStore()
+  const [showDone, setShowDone] = useState(false)
+  const [editing, setEditing] = useState<Task | null>(null)
+  const mine = Object.values(s.tasks).filter(t => t.who === colour && s.lists[t.list_id])
+  const open = mine.filter(t => !t.done).sort(sortOpen)
+  const done = mine.filter(t => t.done).sort((a, b) => (b.done_at ?? '').localeCompare(a.done_at ?? ''))
+  const listCount = new Set(open.map(t => t.list_id)).size
+  const row = (t: Task) => <TaskRow key={t.id} t={t} listName={s.lists[t.list_id]?.name} onEdit={() => setEditing(t)} />
+  return (
+    <main className="screen list-screen jobs-screen">
+      <header className="top">
+        <button className="back" onClick={() => go('#/')}><Icon d={I.back} size={22} />Lists</button>
+      </header>
+      <h1>All <span className={`${colour}-t`}>{colour}</span> jobs</h1>
+      <div className="chips" role="group" aria-label="Show">
+        {(['pink', 'blue'] as Colour[]).map(c => (
+          <button key={c} className={`chip ${c} ${colour === c ? 'on' : ''}`} aria-pressed={colour === c} onClick={() => go(`#/jobs/${c}`)}>
+            <span className="dot" />{c === 'pink' ? 'Pink' : 'Blue'}
+          </button>
+        ))}
+      </div>
+      {open.length > 0 && <p className="note">{open.length} to do across {listCount} {listCount === 1 ? 'list' : 'lists'}</p>}
+      <div className="tasks">
+        <ul>{open.map(row)}</ul>
+        {open.length === 0 && <p className="note">{s.ready ? `No ${colour} jobs right now.` : 'Loading…'}</p>}
+        {done.length > 0 && (
+          <button className="text-btn muted" aria-expanded={showDone} onClick={() => setShowDone(!showDone)}>
+            {showDone ? 'Hide completed' : 'Show completed'} ({done.length})
+          </button>
+        )}
+        {showDone && <ul>{done.map(row)}</ul>}
+      </div>
+      {editing && <TaskSheet t={s.tasks[editing.id] ?? editing} onClose={() => setEditing(null)} />}
+    </main>
   )
 }
 
@@ -587,6 +655,7 @@ export default function App() {
   const hash = useHash()
   const joinCode = hash.match(/^#\/join\/([A-Za-z0-9]+)/)?.[1]
   const listId = hash.match(/^#\/list\/([\w-]+)/)?.[1]
+  const jobs = hash.match(/^#\/jobs\/(pink|blue)$/)?.[1] as Colour | undefined
   const me = store.me()
   let body: ReactNode
   if (!s.ready && !s.userId) body = <main className="screen center"><Wordmark /></main>
@@ -601,6 +670,7 @@ export default function App() {
   )
   else if (joinCode) body = <><ListsScreen /><JoinSheet initial={joinCode} onClose={() => go('#/')} /></>
   else if (listId) body = <ListScreen id={listId} />
+  else if (jobs) body = <JobsScreen colour={jobs} />
   else body = <ListsScreen />
   return <>{body}<StatusBar /></>
 }
