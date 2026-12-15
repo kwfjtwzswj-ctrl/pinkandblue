@@ -201,6 +201,10 @@ class Store {
     this.push({ kind: 'insert', table: 'tasks', row: row as unknown as Record<string, unknown> })
   }
   updateTask(id: string, patch: Partial<Task>) { this.push({ kind: 'update', table: 'tasks', id, patch }) }
+  /** Apply the same change to several tasks at once (bulk edit). */
+  updateTasks(ids: string[], patch: Partial<Task>) {
+    if (ids.length) this.push(...ids.map(id => ({ kind: 'update' as const, table: 'tasks' as const, id, patch })))
+  }
   toggleTask(t: Task) { this.updateTask(t.id, { done: !t.done, done_at: t.done ? null : now() }) }
   deleteTask(id: string) { this.push({ kind: 'delete', table: 'tasks', match: { id } }) }
 
