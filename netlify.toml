@@ -5,6 +5,16 @@
 [build.environment]
   NODE_VERSION = "22"
 
+[functions]
+  included_files = [".env.production"]
+
+# The Claude Home Screen widget reads open tasks here (netlify/functions/widget.mjs).
+[[redirects]]
+  from = "/api/widget"
+  to = "/.netlify/functions/widget"
+  status = 200
+  force = true
+
 [[redirects]]
   from = "/*"
   to = "/index.html"
