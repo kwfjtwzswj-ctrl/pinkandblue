@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react'
 import { DEMO, store } from './store'
+import { addLook, type AddLook } from './addButton'
 import type { Colour, List, Profile, Task, Who } from './types'
 import { DEFAULT_THEME, PRESETS, contrast, loadTheme, sameTheme, saveTheme, type Theme } from './theme'
 
 const useStore = () => useSyncExternalStore(store.subscribe, store.get)
+const useAddLook = () => useSyncExternalStore(addLook.subscribe, addLook.get)
 
 // ---------- small helpers ----------
 const Icon = ({ d, size = 20, width = 2.2 }: { d: string; size?: number; width?: number }) => (
@@ -168,6 +170,44 @@ function ThemePicker() {
   )
 }
 
+// The big add button on a list. `tint` is the colour it takes on that screen.
+function AddButton({ look, tint, onClick, preview }: { look: AddLook; tint: 'pink' | 'blue' | 'ink'; onClick?: () => void; preview?: boolean }) {
+  const icon = look.size === 'huge' ? 34 : 28
+  return (
+    <button type="button" className={`fab ${look.shape} ${look.size} ${tint} ${preview ? 'preview' : ''}`} onClick={onClick}
+      aria-label={look.shape === 'round' ? 'Add task' : undefined} tabIndex={preview ? -1 : undefined} aria-hidden={preview || undefined}>
+      <Icon d={I.plus} size={icon} width={3} />{look.shape === 'pill' && <span>Add task</span>}
+    </button>
+  )
+}
+
+function addTint(look: AddLook, filter: Filter, mine: Colour | undefined): 'pink' | 'blue' | 'ink' {
+  if (look.colour === 'black') return 'ink'
+  if (look.colour === 'mine') return mine ?? 'ink'
+  return filter === 'all' ? 'ink' : filter
+}
+
+function AddButtonPicker({ mine }: { mine: Colour | undefined }) {
+  const look = useAddLook()
+  const opts = (key: keyof AddLook, legend: string, choices: [string, string][]) => (
+    <fieldset className="seg">
+      <legend>{legend}</legend>
+      {choices.map(([v, label]) => (
+        <button type="button" key={v} className={`seg-opt all ${look[key] === v ? 'on' : ''}`} aria-pressed={look[key] === v} onClick={() => addLook.set({ [key]: v } as Partial<AddLook>)}>{label}</button>
+      ))}
+    </fieldset>
+  )
+  return (
+    <section className="stack add-look">
+      <h2>Add button</h2>
+      <div className="add-preview"><AddButton look={look} tint={addTint(look, 'all', mine)} preview /></div>
+      {opts('shape', 'Shape', [['round', 'Round'], ['pill', 'With words']])}
+      {opts('size', 'Size', [['big', 'Big'], ['huge', 'Huge']])}
+      {opts('colour', 'Colour', [['auto', 'Match filter'], ['mine', 'My colour'], ['black', 'Black']])}
+    </section>
+  )
+}
+
 // ---------- lists ----------
 function ListsScreen() {
   const s = useStore()
@@ -209,6 +249,7 @@ function ListsScreen() {
         <Sheet title="You" onClose={() => setSettings(false)}>
           <ProfileForm me={me} onDone={() => setSettings(false)} />
           <ThemePicker />
+          <AddButtonPicker mine={me?.colour} />
           {!DEMO && <p className="note">Signed in as {s.email}</p>}
           <button className="text-btn danger" onClick={() => store.signOut()}>{DEMO ? 'Clear demo data' : 'Sign out'}</button>
         </Sheet>
@@ -279,6 +320,9 @@ function ListScreen({ id }: { id: string }) {
   const [share, setShare] = useState(false)
   const [menu, setMenu] = useState(false)
   const [editing, setEditing] = useState<Task | null>(null)
+  const [adding, setAdding] = useState(false)
+  const input = useRef<HTMLInputElement>(null)
+  const look = useAddLook()
   const all = useMemo(() => Object.values(s.tasks).filter(t => t.list_id === id), [s.tasks, id])
   if (!list) {
     return <main className="screen"><button className="back" onClick={() => go('#/')}><Icon d={I.back} size={22} />Lists</button><p className="note">{s.ready ? 'This list is gone, or you are no longer on it.' : 'Loading…'}</p></main>
@@ -291,10 +335,14 @@ function ListScreen({ id }: { id: string }) {
     e.preventDefault()
     if (!draft.trim()) return
     store.addTask(id, draft.trim(), filter === 'all' ? null : filter); setDraft('')
+    input.current?.focus() // stay open for the next one
   }
+  // Focus inside the tap itself, so phones bring the keyboard up straight away.
+  const openAdd = () => { input.current?.focus(); setAdding(true) }
+  const closeAdd = () => { setAdding(false); setDraft(''); input.current?.blur() }
   const isOwner = list.owner === s.userId
   return (
-    <main className="screen list-screen">
+    <main className={`screen list-screen fab-${look.size}`}>
       <header className="top">
         <button className="back" onClick={() => go('#/')}><Icon d={I.back} size={22} />Lists</button>
         <span className="top-right">
@@ -323,10 +371,13 @@ function ListScreen({ id }: { id: string }) {
         )}
         {showDone && <ul>{done.map(t => <TaskRow key={t.id} t={t} onEdit={() => setEditing(t)} />)}</ul>}
       </div>
-      <form className={`add-bar ${filter}`} onSubmit={add}>
-        <input aria-label="New task" placeholder={filter === 'all' ? 'Add a task' : `Add a ${filter} job`} value={draft} onChange={e => setDraft(e.target.value)} enterKeyHint="done" />
-        <button className="add-btn" aria-label="Add task"><Icon d={I.plus} width={2.4} /></button>
+      <form className={`add-bar ${filter} ${adding ? 'open' : ''}`} onSubmit={add} aria-hidden={!adding}>
+        <input ref={input} aria-label="New task" placeholder={filter === 'all' ? 'Add a task' : `Add a ${filter} job`} value={draft} tabIndex={adding ? 0 : -1}
+          onChange={e => setDraft(e.target.value)} onKeyDown={e => e.key === 'Escape' && closeAdd()}
+          onBlur={() => !draft.trim() && setAdding(false)} enterKeyHint="done" />
+        <button className="add-btn" aria-label="Save task" tabIndex={adding ? 0 : -1}><Icon d={I.check} width={2.6} /></button>
       </form>
+      {!adding && <AddButton look={look} tint={addTint(look, filter, store.me()?.colour)} onClick={openAdd} />}
       {editing && <TaskSheet t={s.tasks[editing.id] ?? editing} onClose={() => setEditing(null)} />}
       {share && <ShareSheet list={list} onClose={() => setShare(false)} />}
       {menu && <ListMenu list={list} isOwner={isOwner} onClose={() => setMenu(false)} />}
