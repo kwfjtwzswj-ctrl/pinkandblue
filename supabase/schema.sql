@@ -1,4 +1,5 @@
 -- PINK&BLUE database. Paste into Supabase › SQL Editor › New query, then Run. Safe to run once on a fresh project.
+-- Then run archive-hide-lock.sql the same way (it adds archived, hidden and locked lists).
 
 create table public.profiles (
   id uuid primary key references auth.users on delete cascade,
