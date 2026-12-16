@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
+import { undoSeconds } from './toast'
 import type { Colour, List, Member, Op, Profile, State, Task, Who } from './types'
 
 const URL = import.meta.env.VITE_SUPABASE_URL as string | undefined
@@ -7,7 +8,7 @@ export const DEMO = !URL || !KEY
 const CACHE = 'pinkandblue-cache-v1'
 
 const empty: State = {
-  ready: false, userId: null, email: null, profiles: {}, lists: {}, members: [], tasks: {},
+  ready: false, userId: null, email: null, profiles: {}, lists: {}, members: [], tasks: {}, hidden: [], pendingDeletes: {},
   outbox: [], online: typeof navigator === 'undefined' ? true : navigator.onLine, error: null,
 }
 
@@ -17,6 +18,12 @@ function now() { return new Date().toISOString() }
 /** Apply one change to a state snapshot. Used for optimistic updates and to replay unsent changes after a refresh. */
 function apply(s: State, op: Op): State {
   const key = op.table === 'tasks' ? 'tasks' : op.table === 'lists' ? 'lists' : op.table === 'profiles' ? 'profiles' : null
+  if (op.table === 'hidden_lists') {
+    const id = op.kind === 'insert' ? op.row.list_id as string : op.kind === 'delete' ? op.match.list_id : null
+    if (!id) return s
+    const rest = s.hidden.filter(x => x !== id)
+    return { ...s, hidden: op.kind === 'insert' ? [...rest, id] : rest }
+  }
   if (op.table === 'list_members') {
     if (op.kind === 'insert') return { ...s, members: [...s.members, op.row as unknown as Member] }
     if (op.kind === 'delete') {
@@ -33,7 +40,10 @@ function apply(s: State, op: Op): State {
     delete coll[op.match.id]
     if (op.table === 'lists') {
       const tasks = Object.fromEntries(Object.entries(s.tasks).filter(([, t]) => t.list_id !== op.match.id))
-      return { ...s, lists: coll as Record<string, List>, tasks, members: s.members.filter(m => m.list_id !== op.match.id) }
+      return {
+        ...s, lists: coll as Record<string, List>, tasks,
+        members: s.members.filter(m => m.list_id !== op.match.id), hidden: s.hidden.filter(x => x !== op.match.id),
+      }
     }
   }
   return { ...s, [key]: coll }
@@ -55,7 +65,8 @@ class Store {
     window.addEventListener('online', () => { this.set({ online: true }); this.flush(); this.refresh() })
     window.addEventListener('offline', () => this.set({ online: false }))
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { this.flush(); this.refresh() } })
-    setInterval(() => this.flush(), 15000)
+    setInterval(() => { this.commitDeletes(); this.flush() }, 15000)
+    setTimeout(() => this.commitDeletes(), 0)
     this.init()
   }
 
@@ -100,11 +111,13 @@ class Store {
   async refresh() {
     const sb = this.sb
     if (!sb || !this.state.userId) return
-    const [p, l, m, t] = await Promise.all([
+    const [p, l, m, t, h] = await Promise.all([
       sb.from('profiles').select('id,name,colour'),
-      sb.from('lists').select('id,name,owner,created_at'),
+      // '*' so the app keeps working before archive-hide-lock.sql has been run.
+      sb.from('lists').select('*'),
       sb.from('list_members').select('list_id,user_id'),
       sb.from('tasks').select('id,list_id,text,who,due,done,done_at,created_by,created_at'),
+      sb.from('hidden_lists').select('list_id'),
     ])
     const err = p.error || l.error || m.error || t.error
     if (err) { if (navigator.onLine) this.set({ error: err.message }); return }
@@ -115,6 +128,8 @@ class Store {
       lists: Object.fromEntries((l.data as List[]).map(x => [x.id, x])),
       members: m.data as Member[],
       tasks: Object.fromEntries((t.data as Task[]).map(x => [x.id, x])),
+      // Missing table (migration not run yet) just means nothing is hidden.
+      hidden: h.error ? [] : (h.data as { list_id: string }[]).map(x => x.list_id),
     }
     for (const op of this.state.outbox) s = apply(s, op)
     this.state = s
@@ -189,7 +204,42 @@ class Store {
     return id
   }
   renameList(id: string, name: string) { this.push({ kind: 'update', table: 'lists', id, patch: { name } }) }
-  deleteList(id: string) { this.push({ kind: 'delete', table: 'lists', match: { id } }) }
+  /** Archive or unarchive a list, for everyone on it. */
+  archiveList(id: string, on: boolean) { this.push({ kind: 'update', table: 'lists', id, patch: { archived_at: on ? now() : null } }) }
+  /** Hide or unhide a list from this person's own view only. */
+  hideList(id: string, on: boolean) {
+    const list_id = id, user_id = this.state.userId!
+    if (on === this.state.hidden.includes(id)) return
+    this.push(on
+      ? { kind: 'insert', table: 'hidden_lists', row: { user_id, list_id } }
+      : { kind: 'delete', table: 'hidden_lists', match: { user_id, list_id } })
+  }
+  /** Lock or unlock a list. Only its creator can (the database checks this too). */
+  lockList(id: string, on: boolean) { this.push({ kind: 'update', table: 'lists', id, patch: { locked: on } }) }
+  /**
+   * Delete a list permanently, for everyone. It vanishes straight away, but the database
+   * delete waits for this person's undo time so Undo can still bring it back.
+   */
+  deleteList(id: string) {
+    const secs = undoSeconds()
+    if (secs === 0) { this.push({ kind: 'delete', table: 'lists', match: { id } }); return }
+    this.set({ pendingDeletes: { ...this.state.pendingDeletes, [id]: Date.now() + secs * 1000 } })
+    setTimeout(() => this.commitDeletes(), secs * 1000 + 50)
+  }
+  undoDelete(id: string) {
+    const { [id]: _gone, ...rest } = this.state.pendingDeletes
+    this.set({ pendingDeletes: rest })
+  }
+  /** Send the deletes whose undo time has run out (also catches ones left over if the app was closed). */
+  private commitDeletes() {
+    if (!this.state.userId) return
+    const due = Object.entries(this.state.pendingDeletes).filter(([, at]) => at <= Date.now()).map(([id]) => id)
+    if (!due.length) return
+    const pendingDeletes = { ...this.state.pendingDeletes }
+    for (const id of due) delete pendingDeletes[id]
+    this.state = { ...this.state, pendingDeletes }
+    this.push(...due.filter(id => this.state.lists[id]).map(id => ({ kind: 'delete' as const, table: 'lists' as const, match: { id } })))
+  }
   leaveList(id: string) {
     this.push({ kind: 'delete', table: 'list_members', match: { list_id: id, user_id: this.state.userId! } })
     const lists = { ...this.state.lists }; delete lists[id]
