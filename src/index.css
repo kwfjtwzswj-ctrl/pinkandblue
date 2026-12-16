@@ -58,6 +58,8 @@ ul { list-style: none; margin: 0; padding: 0; }
 }
 .job-tile.pink { border-color: color-mix(in srgb, var(--pink) 35%, #fff); }
 .job-tile.blue { border-color: color-mix(in srgb, var(--blue) 35%, #fff); }
+.job-tiles { flex-wrap: wrap; }
+.job-tile.overdue { flex-basis: 100%; min-height: 56px; border-color: color-mix(in srgb, #E03131 35%, #fff); }
 .job-tile > svg { color: var(--faint); flex: none; }
 .job-tile-name { display: block; font-size: 15px; font-weight: 600; }
 .job-tile .meta { margin-top: 2px; }
@@ -97,12 +99,14 @@ legend { font-size: 13px; font-weight: 600; color: var(--ink2); margin-bottom: 6
 .colour-opt { flex: 1; height: 56px; border-radius: 14px; justify-content: center; font-size: 16px; }
 .seg-opt { flex: 1; height: 44px; border-radius: 12px; justify-content: center; font-size: 15px; }
 .chip { height: 36px; padding: 0 14px; border-radius: 18px; font-size: 14px; }
-.chips { display: flex; gap: 8px; margin-bottom: 4px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 4px; }
 .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--faint); flex: none; }
 .pink > .dot { background: var(--pink); } .blue > .dot { background: var(--blue); }
 .none > .dot { background: var(--bg); border: 2px solid var(--faint); }
 .on.pink { background: var(--pink); border-color: var(--pink); color: #fff; }
 .on.blue { background: var(--blue); border-color: var(--blue); color: #fff; }
+.overdue > .dot { background: #E03131; }
+.on.overdue { background: #E03131; border-color: #E03131; color: #fff; }
 .on.all, .on.none { background: var(--ink); border-color: var(--ink); color: var(--bg); }
 .on > .dot { background: currentColor; border: none; }
 
@@ -120,6 +124,18 @@ legend { font-size: 13px; font-weight: 600; color: var(--ink2); margin-bottom: 6
 .done .task-text { color: var(--muted); text-decoration: line-through; }
 .due { font-size: 12px; font-weight: 600; color: var(--ink2); padding: 3px 8px; border-radius: 6px; background: var(--soft); flex: none; }
 .due.late { color: var(--pink); }
+/* Overdue (due before today, not done): a red border that gently pulses. */
+.task.overdue {
+  --late-red: #E03131;
+  border: 2px solid var(--late-red); border-radius: 12px; margin: 6px -8px; padding: 0 8px;
+  animation: overdue-pulse 1.6s ease-in-out infinite;
+}
+.due.overdue { color: #fff; background: #E03131; }
+@keyframes overdue-pulse {
+  0%, 100% { border-color: var(--late-red); box-shadow: 0 0 0 0 color-mix(in srgb, var(--late-red) 45%, transparent); }
+  50% { border-color: color-mix(in srgb, var(--late-red) 35%, var(--bg)); box-shadow: 0 0 0 5px color-mix(in srgb, var(--late-red) 0%, transparent); }
+}
+@media (prefers-reduced-motion: reduce) { .task.overdue { animation: none; } }
 .who-btn { margin-right: -10px; }
 .who { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--faint); background: var(--bg); }
 .who.pink { background: var(--pink); border-color: var(--pink); } .who.blue { background: var(--blue); border-color: var(--blue); }
