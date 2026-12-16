@@ -225,6 +225,13 @@ legend { font-size: 13px; font-weight: 600; color: var(--ink2); margin-bottom: 6
   border-radius: 14px; border: 1.5px solid var(--border); font-size: 15px; font-weight: 600; text-align: left;
 }
 .theme-opt small { font-size: 12px; font-weight: 500; opacity: .7; }
+.theme-mine { position: relative; display: flex; }
+.theme-mine .theme-opt { flex: 1; min-width: 0; }
+.theme-del {
+  position: absolute; top: -6px; right: -6px; width: 24px; height: 24px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center; background: var(--ink); color: var(--bg); border: 2px solid var(--bg);
+}
+.theme-del::after { content: ''; position: absolute; inset: -10px; } /* bigger tap target */
 .theme-opt.on { border-color: var(--ink); box-shadow: 0 0 0 1.5px var(--ink); }
 .colour-row { display: flex; gap: 8px; }
 .colour-field {
