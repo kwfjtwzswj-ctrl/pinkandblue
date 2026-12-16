@@ -2,9 +2,24 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEv
 import { DEMO, store } from './store'
 import { addLook, type AddLook } from './addButton'
 import type { Colour, List, Profile, Task, Who } from './types'
+import { UNDO_CHOICES, toast, undoSeconds } from './toast'
 import { DEFAULT_THEME, PRESETS, contrast, loadTheme, sameTheme, saveTheme, type Theme } from './theme'
 
-const useStore = () => useSyncExternalStore(store.subscribe, store.get)
+// Lists deleted but still inside their undo time are left out everywhere, as if already gone.
+let lastState: ReturnType<typeof store.get> | null = null, lastView: ReturnType<typeof store.get> | null = null
+function view() {
+  const s = store.get()
+  if (s === lastState) return lastView!
+  const gone = new Set(Object.keys(s.pendingDeletes ?? {}))
+  lastState = s
+  lastView = gone.size === 0 ? s : {
+    ...s,
+    lists: Object.fromEntries(Object.entries(s.lists).filter(([id]) => !gone.has(id))),
+    tasks: Object.fromEntries(Object.entries(s.tasks).filter(([, t]) => !gone.has(t.list_id))),
+  }
+  return lastView
+}
+const useStore = () => useSyncExternalStore(store.subscribe, view)
 const useAddLook = () => useSyncExternalStore(addLook.subscribe, addLook.get)
 
 // ---------- small helpers ----------
@@ -17,7 +32,23 @@ const I = {
   check: 'M5 12.5l4.5 4.5L19 7.5', more: 'M5 12h.01M12 12h.01M19 12h.01',
   select: 'M9 11l3 3 8-8M20 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11',
   link: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
+  bin: 'M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3',
+  archive: 'M3 4h18v4H3zM5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8M10 12h4',
+  hide: 'M3 3l18 18M10.6 6.1A9.8 9.8 0 0 1 12 6c5 0 9 6 9 6a16 16 0 0 1-2.6 3.2M6.6 6.6C4.3 8.1 3 12 3 12s4 6 9 6a8.8 8.8 0 0 0 4.4-1.2M9.9 9.9a3 3 0 0 0 4.2 4.2',
+  show: 'M3 12s4-6 9-6 9 6 9 6-4 6-9 6-9-6-9-6zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
+  lock: 'M6 11h12v10H6zM8 11V7a4 4 0 0 1 8 0v4',
+  unlock: 'M6 11h12v10H6zM8 11V7a4 4 0 0 1 7.5-2',
 }
+
+// ---------- which lists show where ----------
+type S = ReturnType<typeof store.get>
+const isArchived = (l: List) => !!l.archived_at
+const isHidden = (s: S, id: string) => s.hidden.includes(id)
+/** Lists that appear on the main Lists screen and in the job views for this person. */
+const isActive = (s: S, l: List | undefined) => !!l && !isArchived(l) && !isHidden(s, l.id)
+/** Nobody can change a locked or archived list's tasks. */
+const isReadOnly = (l: List | undefined) => !!l && (!!l.locked || isArchived(l))
+const ownerName = (s: S, l: List) => (l.owner === s.userId ? 'you' : s.profiles[l.owner]?.name ?? 'its creator')
 
 function useHash() {
   const [hash, setHash] = useState(location.hash)
@@ -209,6 +240,24 @@ function AddButtonPicker({ mine }: { mine: Colour | undefined }) {
   )
 }
 
+function UndoPicker() {
+  const secs = useSyncExternalStore(toast.subscribe, undoSeconds)
+  return (
+    <section className="stack add-look">
+      <h2>Undo time</h2>
+      <p className="note">How long you get to undo deleting, archiving or hiding a list. A deleted list is only removed for good once this runs out.</p>
+      <fieldset className="seg">
+        <legend className="sr-only">Undo time</legend>
+        {UNDO_CHOICES.map(n => (
+          <button type="button" key={n} className={`seg-opt all ${secs === n ? 'on' : ''}`} aria-pressed={secs === n} onClick={() => toast.setUndoSeconds(n)}>
+            {n === 0 ? 'Off' : n < 60 ? `${n}s` : `${n / 60} min`}
+          </button>
+        ))}
+      </fieldset>
+    </section>
+  )
+}
+
 // ---------- lists ----------
 function ListsScreen() {
   const s = useStore()
@@ -217,7 +266,19 @@ function ListsScreen() {
   const [name, setName] = useState('')
   const [joining, setJoining] = useState(false)
   const [settings, setSettings] = useState(false)
-  const lists = Object.values(s.lists).sort((a, b) => a.created_at.localeCompare(b.created_at))
+  const [more, setMore] = useState(false)
+  const [openRow, setOpenRow] = useState<{ id: string; side: Side } | null>(null)
+  const [deleting, setDeleting] = useState<List | null>(null)
+  const all = Object.values(s.lists).sort((a, b) => a.created_at.localeCompare(b.created_at))
+  const lists = all.filter(l => isActive(s, l))
+  const archivedCount = all.filter(isArchived).length
+  const hiddenCount = all.filter(l => !isArchived(l) && isHidden(s, l.id)).length
+  const actions: RowActions = {
+    archive: l => { setOpenRow(null); archive(l) },
+    hide: l => { setOpenRow(null); hide(l) },
+    remove: l => { setOpenRow(null); setDeleting(l) },
+    notOwner: l => toast.show(`Only ${ownerName(s, l)} can delete "${l.name}"`),
+  }
   const create = (e: FormEvent) => {
     e.preventDefault()
     if (!name.trim()) return
@@ -227,13 +288,18 @@ function ListsScreen() {
     <main className="screen">
       <header className="top">
         <Wordmark />
-        <button className="icon-btn" aria-label="Settings" onClick={() => setSettings(true)}><Avatar p={me ?? undefined} size={32} /></button>
+        <span className="top-right">
+          <button className="icon-btn" aria-label="More: archived and hidden lists" onClick={() => setMore(true)}><Icon d={I.more} size={22} width={3} /></button>
+          <button className="icon-btn" aria-label="Settings" onClick={() => setSettings(true)}><Avatar p={me ?? undefined} size={32} /></button>
+        </span>
       </header>
       <h1>Lists</h1>
       <JobTiles />
       <ul className="lists">
-        {lists.map(l => <ListRow key={l.id} l={l} />)}
+        {lists.map(l => <ListRow key={l.id} l={l} actions={actions} open={openRow?.id === l.id ? openRow.side : null}
+          onOpen={side => setOpenRow(side ? { id: l.id, side } : null)} />)}
       </ul>
+      {lists.length > 0 && <p className="note swipe-hint">Swipe a list right to archive it, or left to hide or delete it.</p>}
       {lists.length === 0 && !adding && <p className="note">No lists yet. Make one, or join your partner's with their invite code.</p>}
       {adding ? (
         <form className="inline-add" onSubmit={create}>
@@ -247,11 +313,27 @@ function ListsScreen() {
         </div>
       )}
       {joining && <JoinSheet onClose={() => setJoining(false)} />}
+      {more && (
+        <Sheet title="More" onClose={() => setMore(false)}>
+          <nav className="menu-list">
+            <a href="#/archived" onClick={() => setMore(false)}>
+              <Icon d={I.archive} /><span className="grow">Archived lists<span className="meta">Put away for everyone</span></span>
+              <span className="count">{archivedCount}</span><Icon d={I.next} size={16} />
+            </a>
+            <a href="#/hidden" onClick={() => setMore(false)}>
+              <Icon d={I.hide} /><span className="grow">Hidden lists<span className="meta">Hidden from your view only</span></span>
+              <span className="count">{hiddenCount}</span><Icon d={I.next} size={16} />
+            </a>
+          </nav>
+        </Sheet>
+      )}
+      {deleting && <DeleteSheet list={deleting} onClose={() => setDeleting(null)} />}
       {settings && (
         <Sheet title="You" onClose={() => setSettings(false)}>
           <ProfileForm me={me} onDone={() => setSettings(false)} />
           <ThemePicker />
           <AddButtonPicker mine={me?.colour} />
+          <UndoPicker />
           {!DEMO && <p className="note">Signed in as {s.email}</p>}
           <button className="text-btn danger" onClick={() => store.signOut()}>{DEMO ? 'Clear demo data' : 'Sign out'}</button>
         </Sheet>
@@ -262,7 +344,7 @@ function ListsScreen() {
 
 function JobTiles() {
   const s = useStore()
-  const open = Object.values(s.tasks).filter(t => !t.done && s.lists[t.list_id])
+  const open = Object.values(s.tasks).filter(t => !t.done && isActive(s, s.lists[t.list_id]))
   return (
     <nav className="job-tiles" aria-label="Jobs across all lists">
       {(['pink', 'blue'] as Colour[]).map(c => {
@@ -282,26 +364,196 @@ function JobTiles() {
   )
 }
 
-function ListRow({ l }: { l: List }) {
+// ---------- list rows: swipe on touch screens, buttons with a mouse ----------
+type Side = 'left' | 'right'
+interface RowActions {
+  archive: (l: List) => void
+  hide: (l: List) => void
+  remove: (l: List) => void
+  notOwner: (l: List) => void
+}
+const UNDER_R = 88 // width of the Archive button that a right swipe uncovers
+
+const archive = (l: List) => { store.archiveList(l.id, true); toast.show(`Archived "${l.name}" for everyone`, () => store.archiveList(l.id, false)) }
+const hide = (l: List) => { store.hideList(l.id, true); toast.show(`Hid "${l.name}" from your lists`, () => store.hideList(l.id, false)) }
+
+function ListRow({ l, actions, open, onOpen }: { l: List; actions: RowActions; open: Side | null; onOpen: (side: Side | null) => void }) {
   const s = useStore()
-  const open = Object.values(s.tasks).filter(t => t.list_id === l.id && !t.done)
-  const pink = open.filter(t => t.who === 'pink').length, blue = open.filter(t => t.who === 'blue').length
+  const isOwner = l.owner === s.userId
+  const underL = isOwner ? 176 : 88 // a left swipe uncovers Hide, plus Delete for the creator
+  const [drag, setDrag] = useState<number | null>(null)
+  const g = useRef<{ x: number; y: number; base: number; axis: 'x' | 'y' | null } | null>(null)
+  const moved = useRef(false)
+  const front = useRef<HTMLDivElement>(null)
+  const rest = open === 'right' ? UNDER_R : open === 'left' ? -underL : 0
+  const offset = drag ?? rest
+
+  const down = (e: React.PointerEvent) => {
+    if (e.pointerType === 'mouse') return // mouse users get the buttons instead
+    g.current = { x: e.clientX, y: e.clientY, base: rest, axis: null }
+    moved.current = false
+  }
+  const move = (e: React.PointerEvent) => {
+    const st = g.current
+    if (!st) return
+    const dx = e.clientX - st.x, dy = e.clientY - st.y
+    if (!st.axis) {
+      if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy)) { st.axis = 'x'; front.current?.setPointerCapture(e.pointerId) }
+      else if (Math.abs(dy) > 10) st.axis = 'y'
+      else return
+    }
+    if (st.axis !== 'x') return
+    moved.current = true
+    const w = front.current?.offsetWidth ?? 400
+    setDrag(Math.max(-w, Math.min(w, st.base + dx)))
+  }
+  const up = () => {
+    const st = g.current
+    g.current = null
+    if (!st || st.axis !== 'x' || drag === null) { setDrag(null); return }
+    const x = drag, w = front.current?.offsetWidth ?? 400
+    setDrag(null)
+    if (x > w * 0.5) actions.archive(l)
+    else if (x < -w * 0.5) { if (isOwner) actions.remove(l); else { actions.notOwner(l); onOpen('left') } }
+    else if (x > 44) onOpen('right')
+    else if (x < -44) onOpen('left')
+    else onOpen(null)
+  }
+  const cancel = () => { g.current = null; setDrag(null) }
+
+  const open_ = (side: Side) => open === side
+  const pink = Object.values(s.tasks).filter(t => t.list_id === l.id && !t.done)
+  const nPink = pink.filter(t => t.who === 'pink').length, nBlue = pink.filter(t => t.who === 'blue').length
   const members = s.members.filter(m => m.list_id === l.id)
   return (
-    <li>
-      <a className="list-row" href={`#/list/${l.id}`}>
-        <span className="grow">
-          <span className="list-name">{l.name}</span>
-          <span className="meta">
-            {open.length} to do
-            {pink > 0 && <> · <span className="pink-t">{pink} pink</span></>}
-            {blue > 0 && <> · <span className="blue-t">{blue} blue</span></>}
+    <li className={`swipe ${drag !== null ? 'dragging' : ''}`}>
+      <div className="under under-left" aria-hidden={!open_('right')} style={{ opacity: offset > 0 ? 1 : 0 }}>
+        <button className="under-btn archive" tabIndex={open_('right') ? 0 : -1} onClick={() => actions.archive(l)}
+          style={{ width: Math.max(UNDER_R, offset) }}>
+          <Icon d={I.archive} />Archive
+        </button>
+      </div>
+      <div className="under under-right" aria-hidden={!open_('left')} style={{ opacity: offset < 0 ? 1 : 0 }}>
+        <button className="under-btn hide" tabIndex={open_('left') ? 0 : -1} onClick={() => actions.hide(l)}><Icon d={I.hide} />Hide</button>
+        {isOwner && (
+          <button className="under-btn delete" tabIndex={open_('left') ? 0 : -1} onClick={() => actions.remove(l)}
+            style={{ width: Math.max(88, -offset - 88) }}>
+            <Icon d={I.bin} />Delete
+          </button>
+        )}
+      </div>
+      <div className="swipe-front" ref={front} style={{ transform: offset ? `translateX(${offset}px)` : undefined }}
+        onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={cancel}>
+        <a className="list-row" href={`#/list/${l.id}`} draggable={false}
+          onClick={e => { if (moved.current || open) { e.preventDefault(); moved.current = false; onOpen(null) } }}>
+          <span className="grow">
+            <span className="list-name">{l.name}{l.locked && <span className="lock-tag" title="Locked"><Icon d={I.lock} size={14} /></span>}</span>
+            <span className="meta">
+              {pink.length} to do
+              {nPink > 0 && <> · <span className="pink-t">{nPink} pink</span></>}
+              {nBlue > 0 && <> · <span className="blue-t">{nBlue} blue</span></>}
+            </span>
           </span>
+          <span className="avatars">{members.map(m => <Avatar key={m.user_id} p={s.profiles[m.user_id]} size={26} />)}</span>
+          <Icon d={I.next} size={16} />
+        </a>
+        <span className="row-tools">
+          <button className="icon-btn" title="Archive for everyone" aria-label={`Archive ${l.name}`} onClick={() => actions.archive(l)}><Icon d={I.archive} size={18} /></button>
+          <button className="icon-btn" title="Hide from my lists" aria-label={`Hide ${l.name}`} onClick={() => actions.hide(l)}><Icon d={I.hide} size={18} /></button>
+          {isOwner && <button className="icon-btn bin" title="Delete list" aria-label={`Delete ${l.name}`} onClick={() => actions.remove(l)}><Icon d={I.bin} size={18} /></button>}
         </span>
-        <span className="avatars">{members.map(m => <Avatar key={m.user_id} p={s.profiles[m.user_id]} size={26} />)}</span>
-        <Icon d={I.next} size={16} />
-      </a>
+      </div>
     </li>
+  )
+}
+
+function Toaster() {
+  const t = useSyncExternalStore(toast.subscribe, toast.get)
+  if (!t) return null
+  return (
+    <div className="status" role="status" key={t.id}>
+      {t.text}
+      {t.undo && <button className="link-btn" onClick={() => { t.undo!(); toast.dismiss() }}>Undo</button>}
+    </div>
+  )
+}
+
+/** Confirm a permanent delete. Only the list's creator ever gets here. */
+function DeleteSheet({ list, onClose }: { list: List; onClose: () => void }) {
+  const s = useStore()
+  const n = Object.values(s.tasks).filter(t => t.list_id === list.id).length
+  const shared = s.members.filter(m => m.list_id === list.id).length > 1
+  return (
+    <Sheet title={`Delete "${list.name}"?`} onClose={onClose}>
+      {list.locked ? (
+        <>
+          <p className="note">This list is locked. Unlock it first if you really want to delete it.</p>
+          <button className="primary" onClick={() => store.lockList(list.id, false)}><Icon d={I.unlock} size={18} />Unlock</button>
+        </>
+      ) : (
+        <>
+          <p className="note">
+            This permanently deletes the list and its {n} {n === 1 ? 'task' : 'tasks'}{shared ? ' for everyone on it' : ''}.
+            {undoSeconds() > 0 ? ` You'll have ${undoSeconds()} seconds to undo, then it's gone for good.` : " It can't be undone."}
+            {' '}To keep it but put it away, archive it instead.
+          </p>
+          <button className="primary danger" onClick={() => {
+            store.deleteList(list.id); onClose()
+            toast.show(`Deleted "${list.name}"`, () => store.undoDelete(list.id))
+            if (location.hash.includes(list.id)) go('#/')
+          }}>
+            <Icon d={I.bin} size={18} />Delete for good
+          </button>
+          <button className="text-btn muted" onClick={() => { archive(list); onClose() }}><Icon d={I.archive} size={18} />Archive instead</button>
+        </>
+      )}
+    </Sheet>
+  )
+}
+
+// ---------- archived and hidden lists ----------
+function ShelfScreen({ kind }: { kind: 'archived' | 'hidden' }) {
+  const s = useStore()
+  const [deleting, setDeleting] = useState<List | null>(null)
+  const lists = Object.values(s.lists)
+    .filter(l => (kind === 'archived' ? isArchived(l) : !isArchived(l) && isHidden(s, l.id)))
+    .sort((a, b) => (b.archived_at ?? b.created_at).localeCompare(a.archived_at ?? a.created_at))
+  return (
+    <main className="screen">
+      <header className="top">
+        <button className="back" onClick={() => go('#/')}><Icon d={I.back} size={22} />Lists</button>
+      </header>
+      <h1>{kind === 'archived' ? 'Archived lists' : 'Hidden lists'}</h1>
+      <p className="note">
+        {kind === 'archived'
+          ? 'Archived lists are put away for everyone on them. Their tasks can be read but not changed, and they stay out of the All pink and All blue jobs views.'
+          : 'Hidden lists are hidden only from you. Anyone else on the list still sees it as normal.'}
+      </p>
+      <ul className="lists">
+        {lists.map(l => (
+          <li key={l.id} className="shelf-row">
+            <a className="list-row" href={`#/list/${l.id}`}>
+              <span className="grow">
+                <span className="list-name">{l.name}{l.locked && <span className="lock-tag" title="Locked"><Icon d={I.lock} size={14} /></span>}</span>
+                <span className="meta">
+                  {kind === 'archived' && l.archived_at
+                    ? `Archived ${new Date(l.archived_at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}`
+                    : `${Object.values(s.tasks).filter(t => t.list_id === l.id && !t.done).length} to do`}
+                </span>
+              </span>
+            </a>
+            {kind === 'archived'
+              ? <button className="pill-btn" onClick={() => { store.archiveList(l.id, false); toast.show(`"${l.name}" is back on everyone's lists`, () => store.archiveList(l.id, true)) }}><Icon d={I.archive} size={16} />Unarchive</button>
+              : <button className="pill-btn" onClick={() => { store.hideList(l.id, false); toast.show(`"${l.name}" is back on your lists`, () => store.hideList(l.id, true)) }}><Icon d={I.show} size={16} />Unhide</button>}
+            {kind === 'archived' && l.owner === s.userId && (
+              <button className="icon-btn bin" title="Delete list" aria-label={`Delete ${l.name}`} onClick={() => setDeleting(l)}><Icon d={I.bin} size={18} /></button>
+            )}
+          </li>
+        ))}
+      </ul>
+      {lists.length === 0 && <p className="note">{s.ready ? (kind === 'archived' ? 'Nothing archived.' : 'Nothing hidden.') : 'Loading…'}</p>}
+      {deleting && <DeleteSheet list={deleting} onClose={() => setDeleting(null)} />}
+    </main>
   )
 }
 
@@ -350,6 +602,8 @@ function ListScreen({ id }: { id: string }) {
   const input = useRef<HTMLInputElement>(null)
   const look = useAddLook()
   const all = useMemo(() => Object.values(s.tasks).filter(t => t.list_id === id), [s.tasks, id])
+  const backTo = list && isArchived(list) ? '#/archived' : list && isHidden(s, list.id) ? '#/hidden' : '#/'
+  const backLabel = backTo === '#/archived' ? 'Archived' : backTo === '#/hidden' ? 'Hidden' : 'Lists'
   if (!list) {
     return <main className="screen"><button className="back" onClick={() => go('#/')}><Icon d={I.back} size={22} />Lists</button><p className="note">{s.ready ? 'This list is gone, or you are no longer on it.' : 'Loading…'}</p></main>
   }
@@ -367,6 +621,7 @@ function ListScreen({ id }: { id: string }) {
   const openAdd = () => { input.current?.focus(); setAdding(true) }
   const closeAdd = () => { setAdding(false); setDraft(''); input.current?.blur() }
   const isOwner = list.owner === s.userId
+  const readOnly = isReadOnly(list)
   const visible = showDone ? [...open, ...done] : open
   const picked = visible.filter(t => selected.has(t.id))
   const toggle = (t: Task) => setSelected(prev => {
@@ -382,7 +637,7 @@ function ListScreen({ id }: { id: string }) {
   return (
     <main className={`screen list-screen fab-${look.size}`}>
       <header className="top">
-        <button className="back" onClick={() => go('#/')}><Icon d={I.back} size={22} />Lists</button>
+        <button className="back" onClick={() => go(backTo)}><Icon d={I.back} size={22} />{backLabel}</button>
         <span className="top-right">
           <button className="avatars-btn" aria-label="Sharing" onClick={() => setShare(true)}>
             {members.map(m => <Avatar key={m.user_id} p={s.profiles[m.user_id]} />)}
@@ -391,7 +646,19 @@ function ListScreen({ id }: { id: string }) {
           <button className="icon-btn" aria-label="List options" onClick={() => setMenu(true)}><Icon d={I.more} size={22} width={3} /></button>
         </span>
       </header>
-      <h1>{list.name}</h1>
+      <h1>{list.name}{list.locked && <span className="lock-tag big" title="Locked"><Icon d={I.lock} size={22} /></span>}</h1>
+      {readOnly && (
+        <div className="banner" role="status">
+          <Icon d={list.locked ? I.lock : I.archive} size={18} />
+          <span className="grow">
+            {list.locked
+              ? `Locked by ${ownerName(s, list)}. Nobody can change it until ${isOwner ? 'you unlock' : 'they unlock'} it.`
+              : 'Archived. Unarchive it to make changes.'}
+          </span>
+          {list.locked && isOwner && <button className="link-btn" onClick={() => store.lockList(list.id, false)}>Unlock</button>}
+          {!list.locked && <button className="link-btn" onClick={() => store.archiveList(list.id, false)}>Unarchive</button>}
+        </div>
+      )}
       <div className="chips-row">
         <div className="chips" role="group" aria-label="Show">
           {(['all', 'pink', 'blue'] as Filter[]).map(f => (
@@ -400,21 +667,21 @@ function ListScreen({ id }: { id: string }) {
             </button>
           ))}
         </div>
-        {selecting
+        {readOnly ? null : selecting
           ? <button className="text-btn select-btn" onClick={stopSelect}>Done</button>
           : all.length > 0 && <button className="text-btn muted select-btn" onClick={startSelect}><Icon d={I.select} size={18} />Select</button>}
       </div>
       <div className="tasks">
-        <ul>{open.map(t => <TaskRow key={t.id} {...rowProps(t)} />)}</ul>
-        {open.length === 0 && <p className="note">{filter === 'all' ? 'Nothing to do. Add something below.' : `No ${filter} jobs right now.`}</p>}
+        <ul>{open.map(t => <TaskRow key={t.id} readOnly={readOnly} {...rowProps(t)} />)}</ul>
+        {open.length === 0 && <p className="note">{readOnly ? 'Nothing to do.' : filter === 'all' ? 'Nothing to do. Add something below.' : `No ${filter} jobs right now.`}</p>}
         {done.length > 0 && (
           <button className="text-btn muted" aria-expanded={showDone} onClick={() => setShowDone(!showDone)}>
             {showDone ? 'Hide completed' : 'Show completed'} ({done.length})
           </button>
         )}
-        {showDone && <ul>{done.map(t => <TaskRow key={t.id} {...rowProps(t)} />)}</ul>}
+        {showDone && <ul>{done.map(t => <TaskRow key={t.id} readOnly={readOnly} {...rowProps(t)} />)}</ul>}
       </div>
-      {selecting ? (
+      {readOnly ? null : selecting ? (
         <BulkBar picked={picked} allPicked={visible.length > 0 && picked.length === visible.length}
           onAll={() => setSelected(new Set(picked.length === visible.length ? [] : visible.map(t => t.id)))} />
       ) : (
@@ -428,14 +695,14 @@ function ListScreen({ id }: { id: string }) {
           {!adding && <AddButton look={look} tint={addTint(look, filter, store.me()?.colour)} onClick={openAdd} />}
         </>
       )}
-      {editing && <TaskSheet t={s.tasks[editing.id] ?? editing} onClose={() => setEditing(null)} />}
+      {editing && <TaskSheet t={s.tasks[editing.id] ?? editing} readOnly={readOnly} onClose={() => setEditing(null)} />}
       {share && <ShareSheet list={list} onClose={() => setShare(false)} />}
       {menu && <ListMenu list={list} isOwner={isOwner} onClose={() => setMenu(false)} />}
     </main>
   )
 }
 
-function TaskRow({ t, onEdit, listName, selected, onSelect }: { t: Task; onEdit: () => void; listName?: string; selected?: boolean; onSelect?: () => void }) {
+function TaskRow({ t, onEdit, listName, selected, onSelect, readOnly }: { t: Task; onEdit: () => void; listName?: string; selected?: boolean; onSelect?: () => void; readOnly?: boolean }) {
   const due = dueInfo(t.due)
   if (onSelect) {
     return (
@@ -454,7 +721,7 @@ function TaskRow({ t, onEdit, listName, selected, onSelect }: { t: Task; onEdit:
   }
   return (
     <li className={`task ${t.done ? 'done' : ''}`}>
-      <button className="check-btn" aria-label={t.done ? `Mark "${t.text}" not done` : `Complete "${t.text}"`} onClick={() => store.toggleTask(t)}>
+      <button className="check-btn" aria-label={t.done ? `Mark "${t.text}" not done` : `Complete "${t.text}"`} disabled={readOnly} onClick={() => store.toggleTask(t)}>
         <span className={`check ${t.who ?? 'none'}`}>{t.done && <Icon d={I.check} size={13} width={3.2} />}</span>
       </button>
       <button className="task-text" onClick={onEdit}>
@@ -463,7 +730,7 @@ function TaskRow({ t, onEdit, listName, selected, onSelect }: { t: Task; onEdit:
       </button>
       {due && !t.done && <span className={`due ${due.late ? 'late' : ''}`}>{due.label}</span>}
       {!t.done && (
-        <button className="who-btn" aria-label={`${whoName(t.who)}. Tap to change`} title={whoName(t.who)}
+        <button className="who-btn" aria-label={readOnly ? whoName(t.who) : `${whoName(t.who)}. Tap to change`} title={whoName(t.who)} disabled={readOnly}
           onClick={() => store.updateTask(t.id, { who: NEXT[t.who ?? 'none'] })}>
           <span className={`who ${t.who ?? 'none'}`} />
         </button>
@@ -510,11 +777,11 @@ function JobsScreen({ colour }: { colour: Colour }) {
   const s = useStore()
   const [showDone, setShowDone] = useState(false)
   const [editing, setEditing] = useState<Task | null>(null)
-  const mine = Object.values(s.tasks).filter(t => t.who === colour && s.lists[t.list_id])
+  const mine = Object.values(s.tasks).filter(t => t.who === colour && isActive(s, s.lists[t.list_id]))
   const open = mine.filter(t => !t.done).sort(sortOpen)
   const done = mine.filter(t => t.done).sort((a, b) => (b.done_at ?? '').localeCompare(a.done_at ?? ''))
   const listCount = new Set(open.map(t => t.list_id)).size
-  const row = (t: Task) => <TaskRow key={t.id} t={t} listName={s.lists[t.list_id]?.name} onEdit={() => setEditing(t)} />
+  const row = (t: Task) => <TaskRow key={t.id} t={t} listName={s.lists[t.list_id]?.name} readOnly={isReadOnly(s.lists[t.list_id])} onEdit={() => setEditing(t)} />
   return (
     <main className="screen list-screen jobs-screen">
       <header className="top">
@@ -539,18 +806,20 @@ function JobsScreen({ colour }: { colour: Colour }) {
         )}
         {showDone && <ul>{done.map(row)}</ul>}
       </div>
-      {editing && <TaskSheet t={s.tasks[editing.id] ?? editing} onClose={() => setEditing(null)} />}
+      {editing && <TaskSheet t={s.tasks[editing.id] ?? editing} readOnly={isReadOnly(s.lists[editing.list_id])} onClose={() => setEditing(null)} />}
     </main>
   )
 }
 
-function TaskSheet({ t, onClose }: { t: Task; onClose: () => void }) {
+function TaskSheet({ t, onClose, readOnly }: { t: Task; onClose: () => void; readOnly?: boolean }) {
   const [text, setText] = useState(t.text)
-  const save = () => { if (text.trim() && text.trim() !== t.text) store.updateTask(t.id, { text: text.trim() }) }
+  const save = () => { if (!readOnly && text.trim() && text.trim() !== t.text) store.updateTask(t.id, { text: text.trim() }) }
   const close = () => { save(); onClose() }
   return (
     <Sheet title="Task" onClose={close}>
       <form className="stack" onSubmit={e => { e.preventDefault(); close() }}>
+        {readOnly && <p className="note">This list is locked or archived, so this task can't be changed.</p>}
+        <fieldset className="stack" disabled={readOnly}>
         <label className="field">Task<input value={text} maxLength={500} onChange={e => setText(e.target.value)} /></label>
         <fieldset className="seg">
           <legend>Whose job</legend>
@@ -567,8 +836,9 @@ function TaskSheet({ t, onClose }: { t: Task; onClose: () => void }) {
             {t.due && <button type="button" className="text-btn muted" onClick={() => store.updateTask(t.id, { due: null })}>Clear</button>}
           </span>
         </label>
+        </fieldset>
         <button className="primary">Done</button>
-        <button type="button" className="text-btn danger" onClick={() => { store.deleteTask(t.id); onClose() }}>Delete task</button>
+        {!readOnly && <button type="button" className="text-btn danger" onClick={() => { store.deleteTask(t.id); onClose() }}>Delete task</button>}
       </form>
     </Sheet>
   )
@@ -620,24 +890,57 @@ function ShareSheet({ list, onClose }: { list: List; onClose: () => void }) {
 }
 
 function ListMenu({ list, isOwner, onClose }: { list: List; isOwner: boolean; onClose: () => void }) {
+  const s = useStore()
   const [name, setName] = useState(list.name)
-  const [confirm, setConfirm] = useState(false)
+  const [confirm, setConfirm] = useState<'delete' | 'leave' | null>(null)
+  const archived = isArchived(list), hidden = isHidden(s, list.id)
+  const done = (fn: () => void) => () => { fn(); onClose() }
   return (
     <Sheet title="List options" onClose={onClose}>
-      <form className="stack" onSubmit={e => { e.preventDefault(); if (name.trim()) store.renameList(list.id, name.trim()); onClose() }}>
-        <label className="field">Name<input value={name} maxLength={80} onChange={e => setName(e.target.value)} /></label>
-        <button className="primary">Save</button>
+      <form className="stack" onSubmit={e => { e.preventDefault(); if (name.trim() && name.trim() !== list.name) store.renameList(list.id, name.trim()); onClose() }}>
+        <label className="field">Name<input value={name} maxLength={80} disabled={!!list.locked} onChange={e => setName(e.target.value)} /></label>
+        {!list.locked && <button className="primary">Save</button>}
       </form>
-      {confirm ? (
-        <div className="stack">
-          <p className="note">{isOwner ? 'Delete this list and all its tasks for everyone?' : 'Leave this list? You can rejoin with a new invite.'}</p>
-          <button className="primary danger" onClick={() => { if (isOwner) { store.deleteList(list.id) } else { store.leaveList(list.id) } onClose(); go('#/') }}>
-            {isOwner ? 'Delete list' : 'Leave list'}
+      <nav className="menu-list">
+        {isOwner ? (
+          <button onClick={done(() => { store.lockList(list.id, !list.locked); toast.show(list.locked ? 'Unlocked. Anyone on the list can change it again.' : 'Locked. Nobody can change it until you unlock it.') })}>
+            <Icon d={list.locked ? I.unlock : I.lock} />
+            <span className="grow">{list.locked ? 'Unlock list' : 'Lock list'}<span className="meta">{list.locked ? 'Let people change it again' : 'Nobody can change it, you included, until you unlock it'}</span></span>
           </button>
+        ) : list.locked && (
+          <p className="note"><Icon d={I.lock} size={14} /> Locked by {ownerName(s, list)}. Only they can unlock it.</p>
+        )}
+        <button onClick={done(() => {
+          if (archived) { store.archiveList(list.id, false); toast.show(`"${list.name}" is back on everyone's lists`, () => store.archiveList(list.id, true)) }
+          else { archive(list); go('#/') }
+        })}>
+          <Icon d={I.archive} />
+          <span className="grow">{archived ? 'Unarchive list' : 'Archive list'}<span className="meta">{archived ? 'Put it back for everyone' : 'Put it away for everyone. Tasks are kept'}</span></span>
+        </button>
+        <button onClick={done(() => {
+          if (hidden) { store.hideList(list.id, false); toast.show(`"${list.name}" is back on your lists`, () => store.hideList(list.id, true)) }
+          else { hide(list); go('#/') }
+        })}>
+          <Icon d={hidden ? I.show : I.hide} />
+          <span className="grow">{hidden ? 'Unhide list' : 'Hide list'}<span className="meta">{hidden ? 'Show it on your lists again' : 'Only from your view. Others still see it'}</span></span>
+        </button>
+        {isOwner ? (
+          <button className="danger" onClick={() => setConfirm('delete')}>
+            <Icon d={I.bin} /><span className="grow">Delete list…<span className="meta">Removes it and its tasks for good</span></span>
+          </button>
+        ) : (
+          <button className="danger" onClick={() => setConfirm('leave')}>
+            <Icon d={I.back} /><span className="grow">Leave list…<span className="meta">Only {ownerName(s, list)} can delete it</span></span>
+          </button>
+        )}
+      </nav>
+      {confirm === 'leave' && (
+        <div className="stack">
+          <p className="note">Leave this list? You can rejoin with a new invite.</p>
+          <button className="primary danger" onClick={() => { store.leaveList(list.id); onClose(); go('#/') }}>Leave list</button>
         </div>
-      ) : (
-        <button className="text-btn danger" onClick={() => setConfirm(true)}>{isOwner ? 'Delete list…' : 'Leave list…'}</button>
       )}
+      {confirm === 'delete' && <DeleteSheet list={list} onClose={() => { setConfirm(null); onClose() }} />}
     </Sheet>
   )
 }
@@ -656,6 +959,7 @@ export default function App() {
   const joinCode = hash.match(/^#\/join\/([A-Za-z0-9]+)/)?.[1]
   const listId = hash.match(/^#\/list\/([\w-]+)/)?.[1]
   const jobs = hash.match(/^#\/jobs\/(pink|blue)$/)?.[1] as Colour | undefined
+  const shelf = hash.match(/^#\/(archived|hidden)$/)?.[1] as 'archived' | 'hidden' | undefined
   const me = store.me()
   let body: ReactNode
   if (!s.ready && !s.userId) body = <main className="screen center"><Wordmark /></main>
@@ -671,6 +975,7 @@ export default function App() {
   else if (joinCode) body = <><ListsScreen /><JoinSheet initial={joinCode} onClose={() => go('#/')} /></>
   else if (listId) body = <ListScreen id={listId} />
   else if (jobs) body = <JobsScreen colour={jobs} />
+  else if (shelf) body = <ShelfScreen kind={shelf} />
   else body = <ListsScreen />
-  return <>{body}<StatusBar /></>
+  return <>{body}<StatusBar /><Toaster /></>
 }
