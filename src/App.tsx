@@ -33,17 +33,20 @@ const go = (h: string) => { location.hash = h }
 function localDate(d = new Date()) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
-function dueInfo(due: string | null): { label: string; late: boolean } | null {
+/** Open and due before today. */
+const isOverdue = (t: Task) => !t.done && !!t.due && t.due < localDate()
+/** late: due today or earlier (pink label). overdue: due before today (row pulses red). */
+function dueInfo(due: string | null): { label: string; late: boolean; overdue: boolean } | null {
   if (!due) return null
   const today = new Date(localDate() + 'T00:00:00')
   const d = new Date(due + 'T00:00:00')
   const days = Math.round((d.getTime() - today.getTime()) / 86400000)
-  if (days < -1) return { label: d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' }), late: true }
-  if (days === -1) return { label: 'Yesterday', late: true }
-  if (days === 0) return { label: 'Today', late: true }
-  if (days === 1) return { label: 'Tomorrow', late: false }
-  if (days < 7) return { label: d.toLocaleDateString(undefined, { weekday: 'short' }), late: false }
-  return { label: d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' }), late: false }
+  if (days < -1) return { label: d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' }), late: true, overdue: true }
+  if (days === -1) return { label: 'Yesterday', late: true, overdue: true }
+  if (days === 0) return { label: 'Today', late: true, overdue: false }
+  if (days === 1) return { label: 'Tomorrow', late: false, overdue: false }
+  if (days < 7) return { label: d.toLocaleDateString(undefined, { weekday: 'short' }), late: false, overdue: false }
+  return { label: d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' }), late: false, overdue: false }
 }
 const whoName = (w: Who) => (w === 'pink' ? 'Pink job' : w === 'blue' ? 'Blue job' : 'Anyone')
 const NEXT: Record<string, Who> = { none: 'pink', pink: 'blue', blue: null }
@@ -263,6 +266,7 @@ function ListsScreen() {
 function JobTiles() {
   const s = useStore()
   const open = Object.values(s.tasks).filter(t => !t.done && s.lists[t.list_id])
+  const nOverdue = open.filter(isOverdue).length
   return (
     <nav className="job-tiles" aria-label="Jobs across all lists">
       {(['pink', 'blue'] as Colour[]).map(c => {
@@ -278,6 +282,14 @@ function JobTiles() {
           </a>
         )
       })}
+      <a className="job-tile overdue" href="#/jobs/all/overdue">
+        <span className="dot" />
+        <span className="grow">
+          <span className="job-tile-name">Overdue</span>
+          <span className="meta">{nOverdue === 0 ? 'Nothing overdue' : `${nOverdue} overdue`}</span>
+        </span>
+        <Icon d={I.next} size={16} />
+      </a>
     </nav>
   )
 }
@@ -339,6 +351,7 @@ function ListScreen({ id }: { id: string }) {
   const s = useStore()
   const list = s.lists[id]
   const [filter, setFilter] = useState<Filter>('all')
+  const [onlyOverdue, setOnlyOverdue] = useState(false)
   const [draft, setDraft] = useState('')
   const [showDone, setShowDone] = useState(false)
   const [share, setShare] = useState(false)
@@ -354,8 +367,9 @@ function ListScreen({ id }: { id: string }) {
     return <main className="screen"><button className="back" onClick={() => go('#/')}><Icon d={I.back} size={22} />Lists</button><p className="note">{s.ready ? 'This list is gone, or you are no longer on it.' : 'Loading…'}</p></main>
   }
   const match = (t: Task) => filter === 'all' || t.who === filter
-  const open = all.filter(t => !t.done && match(t)).sort(sortOpen)
-  const done = all.filter(t => t.done && match(t)).sort((a, b) => (b.done_at ?? '').localeCompare(a.done_at ?? ''))
+  const open = all.filter(t => !t.done && match(t) && (!onlyOverdue || isOverdue(t))).sort(sortOpen)
+  // Completed jobs are never overdue, so the Overdue filter hides them.
+  const done = onlyOverdue ? [] : all.filter(t => t.done && match(t)).sort((a, b) => (b.done_at ?? '').localeCompare(a.done_at ?? ''))
   const members = s.members.filter(m => m.list_id === id)
   const add = (e: FormEvent) => {
     e.preventDefault()
@@ -399,6 +413,7 @@ function ListScreen({ id }: { id: string }) {
               <span className="dot" />{f === 'all' ? 'All' : f === 'pink' ? 'Pink' : 'Blue'}
             </button>
           ))}
+          <OverdueChip on={onlyOverdue} onClick={() => setOnlyOverdue(!onlyOverdue)} />
         </div>
         {selecting
           ? <button className="text-btn select-btn" onClick={stopSelect}>Done</button>
@@ -406,7 +421,7 @@ function ListScreen({ id }: { id: string }) {
       </div>
       <div className="tasks">
         <ul>{open.map(t => <TaskRow key={t.id} {...rowProps(t)} />)}</ul>
-        {open.length === 0 && <p className="note">{filter === 'all' ? 'Nothing to do. Add something below.' : `No ${filter} jobs right now.`}</p>}
+        {open.length === 0 && <p className="note">{onlyOverdue ? `Nothing overdue${filter === 'all' ? '' : ` for ${filter}`}.` : filter === 'all' ? 'Nothing to do. Add something below.' : `No ${filter} jobs right now.`}</p>}
         {done.length > 0 && (
           <button className="text-btn muted" aria-expanded={showDone} onClick={() => setShowDone(!showDone)}>
             {showDone ? 'Hide completed' : 'Show completed'} ({done.length})
@@ -437,23 +452,24 @@ function ListScreen({ id }: { id: string }) {
 
 function TaskRow({ t, onEdit, listName, selected, onSelect }: { t: Task; onEdit: () => void; listName?: string; selected?: boolean; onSelect?: () => void }) {
   const due = dueInfo(t.due)
+  const overdue = !t.done && !!due?.overdue
   if (onSelect) {
     return (
-      <li className={`task selecting ${t.done ? 'done' : ''} ${selected ? 'picked' : ''}`}>
+      <li className={`task selecting ${t.done ? 'done' : ''} ${selected ? 'picked' : ''} ${overdue ? 'overdue' : ''}`}>
         <button className="select-row" role="checkbox" aria-checked={!!selected} onClick={onSelect}>
           <span className="pick-box">{selected && <Icon d={I.check} size={13} width={3.2} />}</span>
           <span className="task-text">
             {t.text}
             {listName && <span className="task-list">{listName}</span>}
           </span>
-          {due && !t.done && <span className={`due ${due.late ? 'late' : ''}`}>{due.label}</span>}
+          {due && !t.done && <span className={`due ${due.late ? 'late' : ''} ${due.overdue ? 'overdue' : ''}`}>{due.label}</span>}
           <span className="who-btn" title={whoName(t.who)}><span className={`who ${t.who ?? 'none'}`} /></span>
         </button>
       </li>
     )
   }
   return (
-    <li className={`task ${t.done ? 'done' : ''}`}>
+    <li className={`task ${t.done ? 'done' : ''} ${overdue ? 'overdue' : ''}`}>
       <button className="check-btn" aria-label={t.done ? `Mark "${t.text}" not done` : `Complete "${t.text}"`} onClick={() => store.toggleTask(t)}>
         <span className={`check ${t.who ?? 'none'}`}>{t.done && <Icon d={I.check} size={13} width={3.2} />}</span>
       </button>
@@ -461,7 +477,7 @@ function TaskRow({ t, onEdit, listName, selected, onSelect }: { t: Task; onEdit:
         {t.text}
         {listName && <span className="task-list">{listName}</span>}
       </button>
-      {due && !t.done && <span className={`due ${due.late ? 'late' : ''}`}>{due.label}</span>}
+      {due && !t.done && <span className={`due ${due.late ? 'late' : ''} ${due.overdue ? 'overdue' : ''}`}>{due.label}</span>}
       {!t.done && (
         <button className="who-btn" aria-label={`${whoName(t.who)}. Tap to change`} title={whoName(t.who)}
           onClick={() => store.updateTask(t.id, { who: NEXT[t.who ?? 'none'] })}>
@@ -505,33 +521,50 @@ function BulkBar({ picked, allPicked, onAll }: { picked: Task[]; allPicked: bool
   )
 }
 
-// ---------- every pink or blue job, across all lists ----------
-function JobsScreen({ colour }: { colour: Colour }) {
+function OverdueChip({ on, onClick }: { on: boolean; onClick: () => void }) {
+  return (
+    <button className={`chip overdue ${on ? 'on' : ''}`} aria-pressed={on} onClick={onClick}>
+      <span className="dot" />Overdue
+    </button>
+  )
+}
+
+const jobsHash = (colour: Filter, overdue: boolean) => `#/jobs/${colour}${overdue ? '/overdue' : ''}`
+
+// ---------- every pink or blue (or overdue) job, across all lists ----------
+function JobsScreen({ colour, overdue }: { colour: Filter; overdue: boolean }) {
   const s = useStore()
   const [showDone, setShowDone] = useState(false)
   const [editing, setEditing] = useState<Task | null>(null)
-  const mine = Object.values(s.tasks).filter(t => t.who === colour && s.lists[t.list_id])
-  const open = mine.filter(t => !t.done).sort(sortOpen)
-  const done = mine.filter(t => t.done).sort((a, b) => (b.done_at ?? '').localeCompare(a.done_at ?? ''))
+  const mine = Object.values(s.tasks).filter(t => (colour === 'all' || t.who === colour) && s.lists[t.list_id])
+  const open = mine.filter(t => !t.done && (!overdue || isOverdue(t))).sort(sortOpen)
+  // Completed jobs are never overdue, so the Overdue view has no completed section.
+  const done = overdue ? [] : mine.filter(t => t.done).sort((a, b) => (b.done_at ?? '').localeCompare(a.done_at ?? ''))
   const listCount = new Set(open.map(t => t.list_id)).size
   const row = (t: Task) => <TaskRow key={t.id} t={t} listName={s.lists[t.list_id]?.name} onEdit={() => setEditing(t)} />
+  const what = overdue ? (colour === 'all' ? 'overdue jobs' : `overdue ${colour} jobs`) : colour === 'all' ? 'jobs' : `${colour} jobs`
   return (
     <main className="screen list-screen jobs-screen">
       <header className="top">
         <button className="back" onClick={() => go('#/')}><Icon d={I.back} size={22} />Lists</button>
       </header>
-      <h1>All <span className={`${colour}-t`}>{colour}</span> jobs</h1>
+      <h1>
+        {overdue
+          ? <>Overdue{colour !== 'all' && <> <span className={`${colour}-t`}>{colour}</span> jobs</>}</>
+          : <>All {colour !== 'all' && <span className={`${colour}-t`}>{colour}</span>} jobs</>}
+      </h1>
       <div className="chips" role="group" aria-label="Show">
-        {(['pink', 'blue'] as Colour[]).map(c => (
-          <button key={c} className={`chip ${c} ${colour === c ? 'on' : ''}`} aria-pressed={colour === c} onClick={() => go(`#/jobs/${c}`)}>
-            <span className="dot" />{c === 'pink' ? 'Pink' : 'Blue'}
+        {(['all', 'pink', 'blue'] as Filter[]).map(c => (
+          <button key={c} className={`chip ${c} ${colour === c ? 'on' : ''}`} aria-pressed={colour === c} onClick={() => go(jobsHash(c, overdue))}>
+            <span className="dot" />{c === 'all' ? 'All' : c === 'pink' ? 'Pink' : 'Blue'}
           </button>
         ))}
+        <OverdueChip on={overdue} onClick={() => go(jobsHash(colour, !overdue))} />
       </div>
-      {open.length > 0 && <p className="note">{open.length} to do across {listCount} {listCount === 1 ? 'list' : 'lists'}</p>}
+      {open.length > 0 && <p className="note">{open.length} {overdue ? 'overdue' : 'to do'} across {listCount} {listCount === 1 ? 'list' : 'lists'}</p>}
       <div className="tasks">
         <ul>{open.map(row)}</ul>
-        {open.length === 0 && <p className="note">{s.ready ? `No ${colour} jobs right now.` : 'Loading…'}</p>}
+        {open.length === 0 && <p className="note">{s.ready ? `No ${what} right now.` : 'Loading…'}</p>}
         {done.length > 0 && (
           <button className="text-btn muted" aria-expanded={showDone} onClick={() => setShowDone(!showDone)}>
             {showDone ? 'Hide completed' : 'Show completed'} ({done.length})
@@ -655,7 +688,8 @@ export default function App() {
   const hash = useHash()
   const joinCode = hash.match(/^#\/join\/([A-Za-z0-9]+)/)?.[1]
   const listId = hash.match(/^#\/list\/([\w-]+)/)?.[1]
-  const jobs = hash.match(/^#\/jobs\/(pink|blue)$/)?.[1] as Colour | undefined
+  const jobsRoute = hash.match(/^#\/jobs\/(all|pink|blue)(\/overdue)?$/)
+  const jobs = jobsRoute?.[1] as Filter | undefined
   const me = store.me()
   let body: ReactNode
   if (!s.ready && !s.userId) body = <main className="screen center"><Wordmark /></main>
@@ -670,7 +704,7 @@ export default function App() {
   )
   else if (joinCode) body = <><ListsScreen /><JoinSheet initial={joinCode} onClose={() => go('#/')} /></>
   else if (listId) body = <ListScreen id={listId} />
-  else if (jobs) body = <JobsScreen colour={jobs} />
+  else if (jobs) body = <JobsScreen colour={jobs} overdue={!!jobsRoute?.[2]} />
   else body = <ListsScreen />
   return <>{body}<StatusBar /></>
 }
