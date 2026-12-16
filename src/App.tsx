@@ -296,7 +296,7 @@ function ListsScreen() {
           <button className="icon-btn" aria-label="Settings" onClick={() => setSettings(true)}><Avatar p={me ?? undefined} size={32} /></button>
         </span>
       </header>
-      <h1>Lists</h1>
+      <h1 aria-label="P&B Job Lists"><span className="pink-t">P</span>&amp;<span className="blue-t">B</span> <span className="pink-t">JOB</span><span className="blue-t">LISTS</span></h1>
       <JobTiles />
       <ul className="lists">
         {lists.map(l => <ListRow key={l.id} l={l} actions={actions} open={openRow?.id === l.id ? openRow.side : null}
@@ -533,7 +533,7 @@ function ShelfScreen({ kind }: { kind: 'archived' | 'hidden' }) {
   return (
     <main className="screen">
       <header className="top">
-        <button className="back" onClick={() => go('#/')}><Icon d={I.back} size={22} />Lists</button>
+        <button className="back" onClick={() => go('#/')}><Icon d={I.back} size={22} />Job Lists</button>
       </header>
       <h1>{kind === 'archived' ? 'Archived lists' : 'Hidden lists'}</h1>
       <p className="note">
@@ -616,9 +616,9 @@ function ListScreen({ id }: { id: string }) {
   const look = useAddLook()
   const all = useMemo(() => Object.values(s.tasks).filter(t => t.list_id === id), [s.tasks, id])
   const backTo = list && isArchived(list) ? '#/archived' : list && isHidden(s, list.id) ? '#/hidden' : '#/'
-  const backLabel = backTo === '#/archived' ? 'Archived' : backTo === '#/hidden' ? 'Hidden' : 'Lists'
+  const backLabel = backTo === '#/archived' ? 'Archived' : backTo === '#/hidden' ? 'Hidden' : 'Job Lists'
   if (!list) {
-    return <main className="screen"><button className="back" onClick={() => go('#/')}><Icon d={I.back} size={22} />Lists</button><p className="note">{s.ready ? 'This list is gone, or you are no longer on it.' : 'Loading…'}</p></main>
+    return <main className="screen"><button className="back" onClick={() => go('#/')}><Icon d={I.back} size={22} />Job Lists</button><p className="note">{s.ready ? 'This list is gone, or you are no longer on it.' : 'Loading…'}</p></main>
   }
   const match = (t: Task) => filter === 'all' || t.who === filter
   const open = all.filter(t => !t.done && match(t) && (!onlyOverdue || isOverdue(t))).sort(sortOpen)
@@ -813,7 +813,7 @@ function JobsScreen({ colour, overdue }: { colour: Filter; overdue: boolean }) {
   return (
     <main className="screen list-screen jobs-screen">
       <header className="top">
-        <button className="back" onClick={() => go('#/')}><Icon d={I.back} size={22} />Lists</button>
+        <button className="back" onClick={() => go('#/')}><Icon d={I.back} size={22} />Job Lists</button>
       </header>
       <h1>
         {overdue
