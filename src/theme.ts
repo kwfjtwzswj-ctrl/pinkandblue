@@ -22,6 +22,25 @@ export function loadTheme(): Theme {
   return DEFAULT_THEME
 }
 
+const CUSTOM_KEY = 'pinkandblue-custom-theme'
+
+/** The one custom theme saved on this device, if any. */
+export function loadCustomTheme(): Theme | null {
+  try {
+    const t = JSON.parse(localStorage.getItem(CUSTOM_KEY) ?? 'null')
+    if (t && HEX.test(t.bg) && HEX.test(t.fg)) return { bg: t.bg, fg: t.fg }
+  } catch { /* ignore a bad value */ }
+  return null
+}
+
+/** Save the custom theme, replacing any earlier one, or pass null to delete it. */
+export function saveCustomTheme(t: Theme | null) {
+  try {
+    if (t) localStorage.setItem(CUSTOM_KEY, JSON.stringify(t))
+    else localStorage.removeItem(CUSTOM_KEY)
+  } catch { /* storage full */ }
+}
+
 export function saveTheme(t: Theme) {
   try { localStorage.setItem(KEY, JSON.stringify(t)) } catch { /* storage full */ }
   applyTheme(t)
