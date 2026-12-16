@@ -3,7 +3,7 @@ import { DEMO, store } from './store'
 import { addLook, type AddLook } from './addButton'
 import type { Colour, List, Profile, Task, Who } from './types'
 import { UNDO_CHOICES, toast, undoSeconds } from './toast'
-import { DEFAULT_THEME, PRESETS, contrast, loadTheme, sameTheme, saveTheme, type Theme } from './theme'
+import { DEFAULT_THEME, PRESETS, contrast, loadCustomTheme, loadTheme, sameTheme, saveCustomTheme, saveTheme, type Theme } from './theme'
 
 // Lists deleted but still inside their undo time are left out everywhere, as if already gone.
 let lastState: ReturnType<typeof store.get> | null = null, lastView: ReturnType<typeof store.get> | null = null
@@ -174,8 +174,11 @@ function ProfileForm({ me, onDone }: { me: Profile | null; onDone?: () => void }
 /** Background and text colour for this device. Changes apply straight away. */
 function ThemePicker() {
   const [theme, setTheme] = useState<Theme>(loadTheme)
+  const [mine, setMine] = useState<Theme | null>(loadCustomTheme)
   const pick = (t: Theme) => { setTheme(t); saveTheme(t) }
-  const custom = !PRESETS.some(p => sameTheme(p.theme, theme))
+  const keep = (t: Theme | null) => { setMine(t); saveCustomTheme(t) }
+  const isPreset = PRESETS.some(p => sameTheme(p.theme, theme))
+  const isMine = !!mine && sameTheme(mine, theme)
   const lowContrast = contrast(theme.bg, theme.fg) < 4.5
   return (
     <fieldset className="stack">
@@ -190,6 +193,17 @@ function ThemePicker() {
             </button>
           )
         })}
+        {mine && (
+          <div className="theme-mine">
+            <button type="button" className={`theme-opt ${isMine ? 'on' : ''}`} aria-pressed={isMine}
+              style={{ background: mine.bg, color: mine.fg }} onClick={() => pick(mine)}>
+              My theme<small>Aa</small>
+            </button>
+            <button type="button" className="theme-del" aria-label="Delete my theme" title="Delete my theme" onClick={() => keep(null)}>
+              <Icon d={I.close} size={12} width={3} />
+            </button>
+          </div>
+        )}
       </div>
       <div className="colour-row">
         <label className="colour-field">
@@ -200,7 +214,12 @@ function ThemePicker() {
         </label>
       </div>
       {lowContrast && <p className="note error" role="status">These two colours are hard to read together. Try a lighter or darker text colour.</p>}
-      {custom && <button type="button" className="text-btn muted" onClick={() => pick(DEFAULT_THEME)}>Reset to Classic</button>}
+      {!isPreset && !isMine && (
+        <div className="row-btns">
+          <button type="button" className="text-btn" onClick={() => keep(theme)}>{mine ? 'Replace my theme with these colours' : 'Save as my theme'}</button>
+          <button type="button" className="text-btn muted" onClick={() => pick(DEFAULT_THEME)}>Reset to Classic</button>
+        </div>
+      )}
     </fieldset>
   )
 }
