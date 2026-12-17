@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react'
-import { DEMO, store } from './store'
+import { DEMO, listPrefs, store } from './store'
 import { addLook, type AddLook } from './addButton'
 import type { Colour, List, Profile, Task, Who } from './types'
 import { UNDO_CHOICES, toast, undoSeconds } from './toast'
@@ -39,7 +39,14 @@ const I = {
   show: 'M3 12s4-6 9-6 9 6 9 6-4 6-9 6-9-6-9-6zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
   lock: 'M6 11h12v10H6zM8 11V7a4 4 0 0 1 8 0v4',
   unlock: 'M6 11h12v10H6zM8 11V7a4 4 0 0 1 7.5-2',
+  star: 'M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z',
+  grip: 'M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01',
+  up: 'M6 15l6-6 6 6', down: 'M6 9l6 6 6-6',
 }
+const Star = ({ on, size = 20 }: { on: boolean; size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill={on ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth={2}
+    strokeLinejoin="round" aria-hidden="true"><path d={I.star} /></svg>
+)
 
 // ---------- which lists show where ----------
 type S = ReturnType<typeof store.get>
@@ -49,6 +56,17 @@ const isHidden = (s: S, id: string) => s.hidden.includes(id)
 const isActive = (s: S, l: List | undefined) => !!l && !isArchived(l) && !isHidden(s, l.id)
 /** Nobody can change a locked or archived list's tasks. */
 const isReadOnly = (l: List | undefined) => !!l && (!!l.locked || isArchived(l))
+/** Lists in this person's own order; lists they haven't placed yet go at the bottom, oldest first. */
+function inOrder(s: S, lists: List[]): List[] {
+  const pos = new Map(listPrefs(s).order.map((id, i) => [id, i]))
+  return [...lists].sort((a, b) => (pos.get(a.id) ?? Infinity) - (pos.get(b.id) ?? Infinity) || a.created_at.localeCompare(b.created_at))
+}
+/** This person's main list, if it's still one they can see on their Lists screen. */
+function mainList(s: S): List | null {
+  const id = listPrefs(s).main
+  const l = id ? s.lists[id] : undefined
+  return isActive(s, l) ? l! : null
+}
 const ownerName = (s: S, l: List) => (l.owner === s.userId ? 'you' : s.profiles[l.owner]?.name ?? 'its creator')
 
 function useHash() {
@@ -226,12 +244,12 @@ function ThemePicker() {
 }
 
 // The big add button on a list. `tint` is the colour it takes on that screen.
-function AddButton({ look, tint, onClick, preview }: { look: AddLook; tint: 'pink' | 'blue' | 'ink'; onClick?: () => void; preview?: boolean }) {
+function AddButton({ look, tint, onClick, preview, label = 'Add task' }: { look: AddLook; tint: 'pink' | 'blue' | 'ink'; onClick?: () => void; preview?: boolean; label?: string }) {
   const icon = look.size === 'huge' ? 34 : 28
   return (
     <button type="button" className={`fab ${look.shape} ${look.size} ${tint} ${preview ? 'preview' : ''}`} onClick={onClick}
-      aria-label={look.shape === 'round' ? 'Add task' : undefined} tabIndex={preview ? -1 : undefined} aria-hidden={preview || undefined}>
-      <Icon d={I.plus} size={icon} width={3} />{look.shape === 'pill' && <span>Add task</span>}
+      aria-label={look.shape === 'round' ? label : undefined} tabIndex={preview ? -1 : undefined} aria-hidden={preview || undefined}>
+      <Icon d={I.plus} size={icon} width={3} />{look.shape === 'pill' && <span>{label}</span>}
     </button>
   )
 }
@@ -307,8 +325,11 @@ function ListsScreen() {
   const [more, setMore] = useState(false)
   const [openRow, setOpenRow] = useState<{ id: string; side: Side } | null>(null)
   const [deleting, setDeleting] = useState<List | null>(null)
+  const [arranging, setArranging] = useState(false)
+  const look = useAddLook()
   const all = Object.values(s.lists).sort((a, b) => a.created_at.localeCompare(b.created_at))
-  const lists = all.filter(l => isActive(s, l))
+  const lists = inOrder(s, all.filter(l => isActive(s, l)))
+  const main = mainList(s)
   const archivedCount = all.filter(isArchived).length
   const hiddenCount = all.filter(l => !isArchived(l) && isHidden(s, l.id)).length
   const actions: RowActions = {
@@ -323,7 +344,7 @@ function ListsScreen() {
     const id = store.createList(name.trim()); setName(''); setAdding(false); go(`#/list/${id}`)
   }
   return (
-    <main className="screen">
+    <main className={`screen lists-screen fab-${look.size}`}>
       <header className="top">
         <Wordmark />
         <span className="top-right">
@@ -333,13 +354,17 @@ function ListsScreen() {
       </header>
       <h1 aria-label="Job Lists"><span className="pink-t">JOB</span><span className="blue-t">LISTS</span></h1>
       <JobTiles />
-      <ul className="lists">
-        {lists.map(l => <ListRow key={l.id} l={l} actions={actions} open={openRow?.id === l.id ? openRow.side : null}
-          onOpen={side => setOpenRow(side ? { id: l.id, side } : null)} />)}
-      </ul>
-      {lists.length > 0 && <p className="note swipe-hint">Swipe a list right to archive it, or left to hide or delete it.</p>}
+      {arranging ? <ArrangeLists lists={lists} mainId={main?.id ?? null} /> : (
+        <ul className="lists">
+          {lists.map(l => <ListRow key={l.id} l={l} isMain={l.id === main?.id} actions={actions} open={openRow?.id === l.id ? openRow.side : null}
+            onOpen={side => setOpenRow(side ? { id: l.id, side } : null)} />)}
+        </ul>
+      )}
+      {lists.length > 0 && !arranging && <p className="note swipe-hint">Swipe a list right to archive it, or left to hide or delete it.</p>}
       {lists.length === 0 && !adding && <p className="note">No lists yet. Make one, or join your partner's with their invite code.</p>}
-      {adding ? (
+      {arranging ? (
+        <button className="primary arrange-done" onClick={() => setArranging(false)}>Done</button>
+      ) : adding ? (
         <form className="inline-add" onSubmit={create}>
           <input autoFocus aria-label="List name" placeholder="List name" value={name} onChange={e => setName(e.target.value)} onBlur={() => !name && setAdding(false)} />
           <button className="primary small">Create</button>
@@ -348,8 +373,10 @@ function ListsScreen() {
         <div className="row-btns">
           <button className="text-btn" onClick={() => setAdding(true)}><Icon d={I.plus} size={18} />New list</button>
           <button className="text-btn muted" onClick={() => setJoining(true)}><Icon d={I.link} size={18} />Join with a code</button>
+          {lists.length > 0 && <button className="text-btn muted" onClick={() => { setOpenRow(null); setArranging(true) }}><Icon d={I.grip} size={18} width={3.2} />Order &amp; main list</button>}
         </div>
       )}
+      {!arranging && !adding && <QuickAdd lists={lists} main={main} />}
       {joining && <JoinSheet onClose={() => setJoining(false)} />}
       {more && (
         <Sheet title="More" onClose={() => setMore(false)}>
@@ -412,6 +439,133 @@ function JobTiles() {
   )
 }
 
+const MainTag = () => <span className="main-tag" title="Your main list"><Star on size={12} />Main</span>
+
+// ---------- order and main list ----------
+/** Drag the handles to put lists in your own order, and tap a star to make that list your main list. */
+function ArrangeLists({ lists, mainId }: { lists: List[]; mainId: string | null }) {
+  const [order, setOrder] = useState(() => lists.map(l => l.id))
+  const [drag, setDrag] = useState<{ id: string; dy: number } | null>(null)
+  const g = useRef<{ y: number; h: number } | null>(null)
+  const byId = Object.fromEntries(lists.map(l => [l.id, l]))
+  // Keep up with lists added or removed elsewhere while arranging.
+  const ids = [...order.filter(id => byId[id]), ...lists.map(l => l.id).filter(id => !order.includes(id))]
+  const save = (next: string[]) => { setOrder(next); store.setListOrder(next) }
+  const swap = (arr: string[], i: number, j: number) => { const n = [...arr]; [n[i], n[j]] = [n[j], n[i]]; return n }
+  const nudge = (id: string, by: number) => {
+    const i = ids.indexOf(id), j = i + by
+    if (j >= 0 && j < ids.length) save(swap(ids, i, j))
+  }
+  const down = (id: string) => (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.button !== 0) return
+    e.preventDefault()
+    e.currentTarget.setPointerCapture(e.pointerId)
+    g.current = { y: e.clientY, h: e.currentTarget.closest('li')?.offsetHeight ?? 60 }
+    setOrder(ids); setDrag({ id, dy: 0 })
+  }
+  const move = (e: React.PointerEvent) => {
+    const st = g.current
+    if (!st || !drag) return
+    let dy = e.clientY - st.y, next = ids
+    const i = ids.indexOf(drag.id)
+    // Past halfway over a neighbour: swap with it, and carry on measuring from its old spot.
+    if (dy > st.h / 2 && i < ids.length - 1) { next = swap(ids, i, i + 1); st.y += st.h; dy -= st.h }
+    else if (dy < -st.h / 2 && i > 0) { next = swap(ids, i, i - 1); st.y -= st.h; dy += st.h }
+    if (next !== ids) setOrder(next)
+    setDrag({ id: drag.id, dy })
+  }
+  const up = () => {
+    if (!drag) return
+    g.current = null; setDrag(null)
+    if (ids.join() !== lists.map(l => l.id).join()) save(ids)
+  }
+  return (
+    <>
+      <p className="note">Drag <Icon d={I.grip} size={14} width={3.2} /> to put your lists in order. Tap a star to make that list your main list: <b>Add a job</b> on this screen puts jobs there. Only you see your order and main list.</p>
+      <ul className="lists arrange">
+        {ids.map((id, i) => {
+          const l = byId[id], isMain = id === mainId, dragging = drag?.id === id
+          return (
+            <li key={id} className={`arrange-row ${dragging ? 'dragging' : ''}`} style={dragging ? { transform: `translateY(${drag!.dy}px)` } : undefined}>
+              <button className="grip" aria-label={`Move ${l.name}. Use the up and down arrow keys`} title="Drag to move"
+                onPointerDown={down(id)} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
+                onKeyDown={e => { if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); nudge(id, e.key === 'ArrowUp' ? -1 : 1) } }}>
+                <Icon d={I.grip} size={22} width={3.4} />
+              </button>
+              <span className="grow list-name">{l.name}{isMain && <MainTag />}</span>
+              <span className="arrange-steps">
+                <button className="icon-btn" aria-label={`Move ${l.name} up`} disabled={i === 0} onClick={() => nudge(id, -1)}><Icon d={I.up} size={18} /></button>
+                <button className="icon-btn" aria-label={`Move ${l.name} down`} disabled={i === ids.length - 1} onClick={() => nudge(id, 1)}><Icon d={I.down} size={18} /></button>
+              </span>
+              <button className={`icon-btn star-btn ${isMain ? 'on' : ''}`} aria-pressed={isMain}
+                aria-label={isMain ? `${l.name} is your main list. Tap to unset` : `Make ${l.name} your main list`}
+                onClick={() => store.setMainList(isMain ? null : id)}>
+                <Star on={isMain} size={22} />
+              </button>
+            </li>
+          )
+        })}
+      </ul>
+    </>
+  )
+}
+
+/** The big add button on the Lists screen: jobs go straight into this person's main list. */
+function QuickAdd({ lists, main }: { lists: List[]; main: List | null }) {
+  const look = useAddLook()
+  const [adding, setAdding] = useState(false)
+  const [picking, setPicking] = useState(false)
+  const [draft, setDraft] = useState('')
+  const [who, setWho] = useState<Who>(null)
+  const input = useRef<HTMLInputElement>(null)
+  if (lists.length === 0) return null
+  const filter: Filter = who ?? 'all'
+  // Focus inside the tap itself, so phones bring the keyboard up straight away.
+  const start = (l: List) => {
+    if (isReadOnly(l)) { toast.show(`"${l.name}" is locked, so jobs can't be added to it`); return }
+    input.current?.focus(); setAdding(true)
+  }
+  const openAdd = () => { if (main) start(main); else setPicking(true) }
+  const closeAdd = () => { setAdding(false); setDraft(''); input.current?.blur() }
+  const add = (e: FormEvent) => {
+    e.preventDefault()
+    if (!main || !draft.trim()) return
+    store.addTask(main.id, draft.trim(), who); setDraft('')
+    toast.show(`Added to "${main.name}"`)
+    input.current?.focus() // stay open for the next one
+  }
+  const cycleWho = () => setWho(w => (w === null ? 'pink' : w === 'pink' ? 'blue' : null))
+  return (
+    <>
+      <form className={`add-bar quick-add ${filter} ${adding ? 'open' : ''}`} onSubmit={add} aria-hidden={!adding}>
+        <button type="button" className="who-btn quick-who" tabIndex={adding ? 0 : -1}
+          aria-label={`Job is for ${who ?? 'anyone'}. Tap to change`} title="Pink, blue or anyone"
+          onPointerDown={e => e.preventDefault()} onClick={cycleWho}>
+          <span className={`who ${who ?? ''}`} />
+        </button>
+        <input ref={input} aria-label={main ? `New job for ${main.name}` : 'New job'} tabIndex={adding ? 0 : -1}
+          placeholder={main ? `Add ${who ? `a ${who} job` : 'a job'} to ${main.name}` : 'Add a job'} value={draft}
+          onChange={e => setDraft(e.target.value)} onKeyDown={e => e.key === 'Escape' && closeAdd()}
+          onBlur={() => !draft.trim() && setAdding(false)} enterKeyHint="done" />
+        <button className="add-btn" aria-label="Save job" tabIndex={adding ? 0 : -1}><Icon d={I.check} width={2.6} /></button>
+      </form>
+      {!adding && <AddButton look={look} tint={addTint(look, 'all', store.me()?.colour)} onClick={openAdd} label="Add a job" />}
+      {picking && (
+        <Sheet title="Pick your main list" onClose={() => setPicking(false)}>
+          <p className="note">Jobs you add from the Lists screen go into your main list. You can change it any time with <b>Order &amp; main list</b>.</p>
+          <nav className="menu-list">
+            {lists.map(l => (
+              <button key={l.id} onClick={() => { store.setMainList(l.id); setPicking(false); start(l) }}>
+                <Star on={false} /><span className="grow">{l.name}</span>
+              </button>
+            ))}
+          </nav>
+        </Sheet>
+      )}
+    </>
+  )
+}
+
 // ---------- list rows: swipe on touch screens, buttons with a mouse ----------
 type Side = 'left' | 'right'
 interface RowActions {
@@ -425,7 +579,7 @@ const UNDER_R = 88 // width of the Archive button that a right swipe uncovers
 const archive = (l: List) => { store.archiveList(l.id, true); toast.show(`Archived "${l.name}" for everyone`, () => store.archiveList(l.id, false)) }
 const hide = (l: List) => { store.hideList(l.id, true); toast.show(`Hid "${l.name}" from your lists`, () => store.hideList(l.id, false)) }
 
-function ListRow({ l, actions, open, onOpen }: { l: List; actions: RowActions; open: Side | null; onOpen: (side: Side | null) => void }) {
+function ListRow({ l, isMain, actions, open, onOpen }: { l: List; isMain: boolean; actions: RowActions; open: Side | null; onOpen: (side: Side | null) => void }) {
   const s = useStore()
   const isOwner = l.owner === s.userId
   const underL = isOwner ? 176 : 88 // a left swipe uncovers Hide, plus Delete for the creator
@@ -495,7 +649,7 @@ function ListRow({ l, actions, open, onOpen }: { l: List; actions: RowActions; o
         <a className="list-row" href={`#/list/${l.id}`} draggable={false}
           onClick={e => { if (moved.current || open) { e.preventDefault(); moved.current = false; onOpen(null) } }}>
           <span className="grow">
-            <span className="list-name">{l.name}{l.locked && <span className="lock-tag" title="Locked"><Icon d={I.lock} size={14} /></span>}</span>
+            <span className="list-name">{l.name}{l.locked && <span className="lock-tag" title="Locked"><Icon d={I.lock} size={14} /></span>}{isMain && <MainTag />}</span>
             <span className="meta">
               {pink.length} to do
               {nPink > 0 && <> · <span className="pink-t">{nPink} pink</span></>}
@@ -971,6 +1125,15 @@ function ListMenu({ list, isOwner, onClose }: { list: List; isOwner: boolean; on
         {!list.locked && <button className="primary">Save</button>}
       </form>
       <nav className="menu-list">
+        {isActive(s, list) && (listPrefs(s).main === list.id ? (
+          <button onClick={done(() => { store.setMainList(null); toast.show(`"${list.name}" is no longer your main list`, () => store.setMainList(list.id)) })}>
+            <Star on /><span className="grow">Your main list<span className="meta">Tap to stop using it as your main list</span></span>
+          </button>
+        ) : (
+          <button onClick={done(() => { const was = listPrefs(s).main; store.setMainList(list.id); toast.show(`"${list.name}" is now your main list`, () => store.setMainList(was)) })}>
+            <Star on={false} /><span className="grow">Make this my main list<span className="meta">Add a job on the Lists screen puts jobs here</span></span>
+          </button>
+        ))}
         {isOwner ? (
           <button onClick={done(() => { store.lockList(list.id, !list.locked); toast.show(list.locked ? 'Unlocked. Anyone on the list can change it again.' : 'Locked. Nobody can change it until you unlock it.') })}>
             <Icon d={list.locked ? I.unlock : I.lock} />

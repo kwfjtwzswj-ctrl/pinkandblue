@@ -1,7 +1,15 @@
 export type Colour = 'pink' | 'blue'
 export type Who = Colour | null
 
-export interface Profile { id: string; name: string; colour: Colour }
+export interface Profile {
+  id: string; name: string; colour: Colour
+  /** This person's own order for their lists (list ids, top first). Missing until list-order.sql has been run. */
+  list_order?: string[] | null
+  /** The list this person's quick add on the Lists screen goes to. Missing until list-order.sql has been run. */
+  main_list?: string | null
+}
+/** How one person arranges their lists: their own order and their main list. */
+export interface ListPrefs { order: string[]; main: string | null }
 export interface List {
   id: string; name: string; owner: string; created_at: string
   /** When it was archived (for everyone on the list). Null or missing = not archived. */
@@ -41,6 +49,8 @@ export interface State {
   hidden: string[]
   /** Lists deleted on this device but still inside their undo time: list id -> when the delete goes through (ms). */
   pendingDeletes: Record<string, number>
+  /** List order and main list kept on this device, used until list-order.sql has been run. */
+  localPrefs: ListPrefs
   outbox: Op[]
   online: boolean
   error: string | null
