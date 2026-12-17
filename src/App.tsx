@@ -315,7 +315,7 @@ function ListsScreen() {
           <button className="icon-btn" aria-label="Settings" onClick={() => setSettings(true)}><Avatar p={me ?? undefined} size={32} /></button>
         </span>
       </header>
-      <h1 aria-label="P&B Job Lists"><span className="pink-t">P</span>&amp;<span className="blue-t">B</span> <span className="pink-t">JOB</span><span className="blue-t">LISTS</span></h1>
+      <h1 aria-label="Job Lists"><span className="pink-t">JOB</span><span className="blue-t">LISTS</span></h1>
       <JobTiles />
       <ul className="lists">
         {lists.map(l => <ListRow key={l.id} l={l} actions={actions} open={openRow?.id === l.id ? openRow.side : null}
