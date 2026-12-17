@@ -3,6 +3,7 @@ import { DEMO, store } from './store'
 import { addLook, type AddLook } from './addButton'
 import type { Colour, List, Profile, Task, Who } from './types'
 import { UNDO_CHOICES, toast, undoSeconds } from './toast'
+import { TEXT_SIZES, textSize } from './textSize'
 import { DEFAULT_THEME, PRESETS, contrast, loadCustomTheme, loadTheme, sameTheme, saveCustomTheme, saveTheme, type Theme } from './theme'
 
 // Lists deleted but still inside their undo time are left out everywhere, as if already gone.
@@ -262,6 +263,21 @@ function AddButtonPicker({ mine }: { mine: Colour | undefined }) {
   )
 }
 
+function TextSizePicker() {
+  const size = useSyncExternalStore(textSize.subscribe, textSize.get)
+  return (
+    <section className="stack add-look">
+      <h2>Text size</h2>
+      <fieldset className="seg">
+        <legend className="sr-only">Text size</legend>
+        {TEXT_SIZES.map(([v, label]) => (
+          <button type="button" key={v} className={`seg-opt all ${size === v ? 'on' : ''}`} aria-pressed={size === v} onClick={() => textSize.set(v)}>{label}</button>
+        ))}
+      </fieldset>
+    </section>
+  )
+}
+
 function UndoPicker() {
   const secs = useSyncExternalStore(toast.subscribe, undoSeconds)
   return (
@@ -354,6 +370,7 @@ function ListsScreen() {
         <Sheet title="You" onClose={() => setSettings(false)}>
           <ProfileForm me={me} onDone={() => setSettings(false)} />
           <ThemePicker />
+          <TextSizePicker />
           <AddButtonPicker mine={me?.colour} />
           <UndoPicker />
           {!DEMO && <p className="note">Signed in as {s.email}</p>}
