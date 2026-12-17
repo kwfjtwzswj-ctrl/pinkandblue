@@ -1,6 +1,6 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { undoSeconds } from './toast'
-import type { Colour, List, Member, Op, Profile, State, Task, Who } from './types'
+import type { Colour, List, ListPrefs, Member, Op, Profile, State, Task, Who } from './types'
 
 const URL = import.meta.env.VITE_SUPABASE_URL as string | undefined
 const KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
@@ -8,8 +8,18 @@ export const DEMO = !URL || !KEY
 const CACHE = 'pinkandblue-cache-v1'
 
 const empty: State = {
-  ready: false, userId: null, email: null, profiles: {}, lists: {}, members: [], tasks: {}, hidden: [], pendingDeletes: {},
+  ready: false, userId: null, email: null, profiles: {}, lists: {}, members: [], tasks: {}, hidden: [], pendingDeletes: {}, localPrefs: { order: [], main: null },
   outbox: [], online: typeof navigator === 'undefined' ? true : navigator.onLine, error: null,
+}
+
+/** Has the database got the list_order and main_list columns yet (list-order.sql)? */
+const prefsInProfile = (p: Profile | undefined): p is Profile => !!p && 'main_list' in p
+
+/** This person's list order and main list: from their profile once list-order.sql has run, else from this device. */
+export function listPrefs(s: State): ListPrefs {
+  const me = s.userId ? s.profiles[s.userId] : undefined
+  if (prefsInProfile(me)) return { order: me.list_order ?? [], main: me.main_list ?? null }
+  return s.localPrefs ?? { order: [], main: null }
 }
 
 function uid() { return crypto.randomUUID() }
@@ -112,7 +122,8 @@ class Store {
     const sb = this.sb
     if (!sb || !this.state.userId) return
     const [p, l, m, t, h] = await Promise.all([
-      sb.from('profiles').select('id,name,colour'),
+      // '*' so the app keeps working before list-order.sql has been run.
+      sb.from('profiles').select('*'),
       // '*' so the app keeps working before archive-hide-lock.sql has been run.
       sb.from('lists').select('*'),
       sb.from('list_members').select('list_id,user_id'),
@@ -134,6 +145,12 @@ class Store {
     for (const op of this.state.outbox) s = apply(s, op)
     this.state = s
     this.set({})
+    // Order or main list set on this device before list-order.sql was run: move it into the profile once.
+    const me = s.userId ? s.profiles[s.userId] : undefined, local = s.localPrefs
+    if (prefsInProfile(me) && !me.list_order?.length && !me.main_list && (local.order.length || local.main)) {
+      this.saveListPrefs({ order: local.order, main: local.main })
+      this.set({ localPrefs: { order: [], main: null } })
+    }
   }
 
   private push(...ops: Op[]) {
@@ -192,6 +209,21 @@ class Store {
     if (this.state.profiles[id]) this.push({ kind: 'update', table: 'profiles', id, patch: { name, colour } })
     else this.push({ kind: 'insert', table: 'profiles', row: { id, name, colour } })
   }
+
+  /** Save this person's list order and/or main list (to their profile, or this device until list-order.sql has run). */
+  private saveListPrefs(patch: Partial<ListPrefs>) {
+    const me = this.me() ?? undefined
+    if (prefsInProfile(me)) {
+      const row: Record<string, unknown> = {}
+      if (patch.order) row.list_order = patch.order
+      if (patch.main !== undefined) row.main_list = patch.main
+      this.push({ kind: 'update', table: 'profiles', id: me.id, patch: row })
+    } else this.set({ localPrefs: { ...listPrefs(this.state), ...patch } })
+  }
+  /** Put this person's lists in this order (list ids, top first). */
+  setListOrder(order: string[]) { this.saveListPrefs({ order }) }
+  /** Make a list this person's main list, or pass null for none. */
+  setMainList(id: string | null) { this.saveListPrefs({ main: id }) }
 
   createList(name: string): string {
     const id = uid(), owner = this.state.userId!
