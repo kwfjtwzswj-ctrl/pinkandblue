@@ -6,6 +6,8 @@ const URL = import.meta.env.VITE_SUPABASE_URL as string | undefined
 const KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
 export const DEMO = !URL || !KEY
 const CACHE = 'pinkandblue-cache-v1'
+/** True when this page was opened from a "reset your password" email link. Read before Supabase clears the link. */
+export const RECOVERY = typeof location !== 'undefined' && /type=recovery/.test(location.hash)
 
 const empty: State = {
   ready: false, userId: null, email: null, profiles: {}, lists: {}, members: [], tasks: {}, hidden: [], pendingDeletes: {}, localPrefs: { order: [], main: null },
@@ -192,6 +194,20 @@ class Store {
     const { data, error } = await this.sb!.auth.signUp({ email, password, options: { emailRedirectTo: location.origin } })
     if (error) throw error
     return !data.session // true when the account still needs its email confirmed
+  }
+  /** Email a link that signs this person in so they can set a new password. Says nothing about whether the email has an account. */
+  async sendPasswordReset(email: string) {
+    const { error } = await this.sb!.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname })
+    if (error) throw error
+  }
+  /** Set a new password. Pass the current one to check it first (from Settings); a reset link has already proved who you are. */
+  async changePassword(next: string, current?: string) {
+    if (current !== undefined) {
+      const { error } = await this.sb!.auth.signInWithPassword({ email: this.state.email ?? '', password: current })
+      if (error) throw new Error('That current password is not right.')
+    }
+    const { error } = await this.sb!.auth.updateUser({ password: next })
+    if (error) throw error
   }
   async signOut() {
     if (this.sb) await this.sb.auth.signOut()
