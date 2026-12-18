@@ -16,6 +16,8 @@ export interface List {
   archived_at?: string | null
   /** Locked lists can't be changed by anyone until their creator unlocks them. */
   locked?: boolean
+  /** The jobs' order on this list (task ids, top first), shared by everyone on it. Missing until task-order.sql has been run. */
+  task_order?: string[] | null
 }
 export interface Member { list_id: string; user_id: string }
 export interface Task {
@@ -49,8 +51,12 @@ export interface State {
   hidden: string[]
   /** Lists deleted on this device but still inside their undo time: list id -> when the delete goes through (ms). */
   pendingDeletes: Record<string, number>
+  /** Jobs deleted on this device but still inside their undo time: task id -> when the delete goes through (ms). */
+  pendingTaskDeletes: Record<string, number>
   /** List order and main list kept on this device, used until list-order.sql has been run. */
   localPrefs: ListPrefs
+  /** Job order per list kept on this device (list id -> task ids), used until task-order.sql has been run. */
+  localTaskOrder: Record<string, string[]>
   outbox: Op[]
   online: boolean
   error: string | null

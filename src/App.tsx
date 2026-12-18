@@ -1,22 +1,22 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react'
-import { DEMO, listPrefs, store } from './store'
+import { DEMO, listPrefs, store, taskOrder } from './store'
 import { addLook, type AddLook } from './addButton'
 import type { Colour, List, Profile, Task, Who } from './types'
 import { UNDO_CHOICES, toast, undoSeconds } from './toast'
 import { TEXT_SIZES, textSize } from './textSize'
 import { DEFAULT_THEME, PRESETS, contrast, loadCustomTheme, loadTheme, sameTheme, saveCustomTheme, saveTheme, type Theme } from './theme'
 
-// Lists deleted but still inside their undo time are left out everywhere, as if already gone.
+// Lists and jobs deleted but still inside their undo time are left out everywhere, as if already gone.
 let lastState: ReturnType<typeof store.get> | null = null, lastView: ReturnType<typeof store.get> | null = null
 function view() {
   const s = store.get()
   if (s === lastState) return lastView!
-  const gone = new Set(Object.keys(s.pendingDeletes ?? {}))
+  const gone = new Set(Object.keys(s.pendingDeletes ?? {})), goneTasks = new Set(Object.keys(s.pendingTaskDeletes ?? {}))
   lastState = s
-  lastView = gone.size === 0 ? s : {
+  lastView = gone.size === 0 && goneTasks.size === 0 ? s : {
     ...s,
     lists: Object.fromEntries(Object.entries(s.lists).filter(([id]) => !gone.has(id))),
-    tasks: Object.fromEntries(Object.entries(s.tasks).filter(([, t]) => !gone.has(t.list_id))),
+    tasks: Object.fromEntries(Object.entries(s.tasks).filter(([id, t]) => !gone.has(t.list_id) && !goneTasks.has(id))),
   }
   return lastView
 }
@@ -444,13 +444,44 @@ const MainTag = () => <span className="main-tag" title="Your main list"><Star on
 // ---------- order and main list ----------
 /** Drag the handles to put lists in your own order, and tap a star to make that list your main list. */
 function ArrangeLists({ lists, mainId }: { lists: List[]; mainId: string | null }) {
-  const [order, setOrder] = useState(() => lists.map(l => l.id))
+  return (
+    <>
+      <p className="note">Drag <Icon d={I.grip} size={14} width={3.2} /> to put your lists in order. Tap a star to make that list your main list: <b>Add a job</b> on this screen puts jobs there. Only you see your order and main list.</p>
+      <Arrange className="lists" items={lists.map(l => ({ id: l.id, name: l.name }))} onSave={ids => store.setListOrder(ids)}
+        render={(id, name) => {
+          const isMain = id === mainId
+          return {
+            label: <span className="grow list-name">{name}{isMain && <MainTag />}</span>,
+            after: (
+              <button className={`icon-btn star-btn ${isMain ? 'on' : ''}`} aria-pressed={isMain}
+                aria-label={isMain ? `${name} is your main list. Tap to unset` : `Make ${name} your main list`}
+                onClick={() => store.setMainList(isMain ? null : id)}>
+                <Star on={isMain} size={22} />
+              </button>
+            ),
+          }
+        }} />
+    </>
+  )
+}
+
+/**
+ * A list of rows you can put in order: drag the grip (finger or mouse), use the up and down
+ * buttons, or the arrow keys on the grip. Calls onSave with every id, top first, after each move.
+ */
+function Arrange({ items, onSave, render, className = '' }: {
+  items: { id: string; name: string }[]
+  onSave: (ids: string[]) => void
+  render: (id: string, name: string) => { label: ReactNode; after?: ReactNode }
+  className?: string
+}) {
+  const [order, setOrder] = useState(() => items.map(x => x.id))
   const [drag, setDrag] = useState<{ id: string; dy: number } | null>(null)
   const g = useRef<{ y: number; h: number } | null>(null)
-  const byId = Object.fromEntries(lists.map(l => [l.id, l]))
-  // Keep up with lists added or removed elsewhere while arranging.
-  const ids = [...order.filter(id => byId[id]), ...lists.map(l => l.id).filter(id => !order.includes(id))]
-  const save = (next: string[]) => { setOrder(next); store.setListOrder(next) }
+  const byId = Object.fromEntries(items.map(x => [x.id, x]))
+  // Keep up with rows added or removed elsewhere while arranging.
+  const ids = [...order.filter(id => byId[id]), ...items.map(x => x.id).filter(id => !order.includes(id))]
+  const save = (next: string[]) => { setOrder(next); onSave(next) }
   const swap = (arr: string[], i: number, j: number) => { const n = [...arr]; [n[i], n[j]] = [n[j], n[i]]; return n }
   const nudge = (id: string, by: number) => {
     const i = ids.indexOf(id), j = i + by
@@ -477,36 +508,29 @@ function ArrangeLists({ lists, mainId }: { lists: List[]; mainId: string | null 
   const up = () => {
     if (!drag) return
     g.current = null; setDrag(null)
-    if (ids.join() !== lists.map(l => l.id).join()) save(ids)
+    if (ids.join() !== items.map(x => x.id).join()) save(ids)
   }
   return (
-    <>
-      <p className="note">Drag <Icon d={I.grip} size={14} width={3.2} /> to put your lists in order. Tap a star to make that list your main list: <b>Add a job</b> on this screen puts jobs there. Only you see your order and main list.</p>
-      <ul className="lists arrange">
-        {ids.map((id, i) => {
-          const l = byId[id], isMain = id === mainId, dragging = drag?.id === id
-          return (
-            <li key={id} className={`arrange-row ${dragging ? 'dragging' : ''}`} style={dragging ? { transform: `translateY(${drag!.dy}px)` } : undefined}>
-              <button className="grip" aria-label={`Move ${l.name}. Use the up and down arrow keys`} title="Drag to move"
-                onPointerDown={down(id)} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
-                onKeyDown={e => { if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); nudge(id, e.key === 'ArrowUp' ? -1 : 1) } }}>
-                <Icon d={I.grip} size={22} width={3.4} />
-              </button>
-              <span className="grow list-name">{l.name}{isMain && <MainTag />}</span>
-              <span className="arrange-steps">
-                <button className="icon-btn" aria-label={`Move ${l.name} up`} disabled={i === 0} onClick={() => nudge(id, -1)}><Icon d={I.up} size={18} /></button>
-                <button className="icon-btn" aria-label={`Move ${l.name} down`} disabled={i === ids.length - 1} onClick={() => nudge(id, 1)}><Icon d={I.down} size={18} /></button>
-              </span>
-              <button className={`icon-btn star-btn ${isMain ? 'on' : ''}`} aria-pressed={isMain}
-                aria-label={isMain ? `${l.name} is your main list. Tap to unset` : `Make ${l.name} your main list`}
-                onClick={() => store.setMainList(isMain ? null : id)}>
-                <Star on={isMain} size={22} />
-              </button>
-            </li>
-          )
-        })}
-      </ul>
-    </>
+    <ul className={`arrange ${className}`}>
+      {ids.map((id, i) => {
+        const { name } = byId[id], dragging = drag?.id === id, { label, after } = render(id, name)
+        return (
+          <li key={id} className={`arrange-row ${dragging ? 'dragging' : ''}`} style={dragging ? { transform: `translateY(${drag!.dy}px)` } : undefined}>
+            <button className="grip" aria-label={`Move ${name}. Use the up and down arrow keys`} title="Drag to move"
+              onPointerDown={down(id)} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
+              onKeyDown={e => { if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); nudge(id, e.key === 'ArrowUp' ? -1 : 1) } }}>
+              <Icon d={I.grip} size={22} width={3.4} />
+            </button>
+            {label}
+            <span className="arrange-steps">
+              <button className="icon-btn" aria-label={`Move ${name} up`} disabled={i === 0} onClick={() => nudge(id, -1)}><Icon d={I.up} size={18} /></button>
+              <button className="icon-btn" aria-label={`Move ${name} down`} disabled={i === ids.length - 1} onClick={() => nudge(id, 1)}><Icon d={I.down} size={18} /></button>
+            </span>
+            {after}
+          </li>
+        )
+      })}
+    </ul>
   )
 }
 
@@ -789,6 +813,20 @@ function sortOpen(a: Task, b: Task) {
   return b.created_at.localeCompare(a.created_at)
 }
 
+/** Sort open jobs by a list's manual order. Jobs not placed yet (new ones) go on top, sorted the usual way. */
+function byOrder(order: string[]) {
+  const pos = new Map(order.map((id, i) => [id, i]))
+  return (a: Task, b: Task) => {
+    const pa = pos.get(a.id), pb = pos.get(b.id)
+    if (pa === undefined && pb === undefined) return sortOpen(a, b)
+    if (pa === undefined) return -1
+    if (pb === undefined) return 1
+    return pa - pb
+  }
+}
+
+const deleteJob = (t: Task) => { store.deleteTask(t.id); toast.show(`Deleted "${t.text}"`, () => store.undoTaskDelete(t.id)) }
+
 function ListScreen({ id }: { id: string }) {
   const s = useStore()
   const list = s.lists[id]
@@ -802,6 +840,7 @@ function ListScreen({ id }: { id: string }) {
   const [selecting, setSelecting] = useState(false)
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [adding, setAdding] = useState(false)
+  const [arranging, setArranging] = useState(false)
   const input = useRef<HTMLInputElement>(null)
   const look = useAddLook()
   const all = useMemo(() => Object.values(s.tasks).filter(t => t.list_id === id), [s.tasks, id])
@@ -811,7 +850,9 @@ function ListScreen({ id }: { id: string }) {
     return <main className="screen"><button className="back" onClick={() => go('#/')}><Icon d={I.back} size={22} />Job Lists</button><p className="note">{s.ready ? 'This list is gone, or you are no longer on it.' : 'Loading…'}</p></main>
   }
   const match = (t: Task) => filter === 'all' || t.who === filter
-  const open = all.filter(t => !t.done && match(t) && (!onlyOverdue || isOverdue(t))).sort(sortOpen)
+  const order = taskOrder(s, id)
+  const sorter = order.length ? byOrder(order) : sortOpen
+  const open = all.filter(t => !t.done && match(t) && (!onlyOverdue || isOverdue(t))).sort(sorter)
   // Completed jobs are never overdue, so the Overdue filter hides them.
   const done = onlyOverdue ? [] : all.filter(t => t.done && match(t)).sort((a, b) => (b.done_at ?? '').localeCompare(a.done_at ?? ''))
   const members = s.members.filter(m => m.list_id === id)
@@ -834,6 +875,13 @@ function ListScreen({ id }: { id: string }) {
     return next
   })
   const startSelect = () => { closeAdd(); setSelected(new Set()); setSelecting(true) }
+  const allOpen = all.filter(t => !t.done).sort(sorter)
+  // Save the arranged open jobs, keeping the places of completed jobs that are still in the order.
+  const saveOrder = (ids: string[]) => store.setTaskOrder(id, [...ids, ...order.filter(x => !ids.includes(x) && s.tasks[x])])
+  const resetOrder = () => {
+    store.setTaskOrder(id, []); setArranging(false)
+    toast.show('Sorted by due date again', () => store.setTaskOrder(id, order))
+  }
   const stopSelect = () => { setSelecting(false); setSelected(new Set()) }
   const rowProps = (t: Task) => selecting
     ? { t, selected: selected.has(t.id), onSelect: () => toggle(t), onEdit: () => toggle(t) }
@@ -874,8 +922,33 @@ function ListScreen({ id }: { id: string }) {
         </div>
         {readOnly ? null : selecting
           ? <button className="text-btn select-btn" onClick={stopSelect}>Done</button>
-          : all.length > 0 && <button className="text-btn muted select-btn" onClick={startSelect}><Icon d={I.select} size={18} />Select</button>}
+          : arranging ? null : (
+            <span className="list-tools">
+              {allOpen.length > 1 && <button className="text-btn muted select-btn" onClick={() => { closeAdd(); setArranging(true) }}><Icon d={I.grip} size={18} width={3.2} />Order</button>}
+              {all.length > 0 && <button className="text-btn muted select-btn" onClick={startSelect}><Icon d={I.select} size={18} />Select</button>}
+            </span>
+          )}
       </div>
+      {arranging ? (
+        <div className="tasks arrange-jobs">
+          <p className="note">Drag <Icon d={I.grip} size={14} width={3.2} /> to put the jobs in order. Everyone on this list sees the same order. New jobs go at the top.</p>
+          <Arrange items={allOpen.map(t => ({ id: t.id, name: t.text }))} onSave={saveOrder}
+            render={(tid, name) => {
+              const t = s.tasks[tid], due = t && dueInfo(t.due)
+              return {
+                label: (
+                  <span className="grow arrange-job">
+                    <span className={`who ${t?.who ?? 'none'}`} />
+                    <span className="grow">{name}</span>
+                    {due && <span className={`due ${due.late ? 'late' : ''} ${due.overdue ? 'overdue' : ''}`}>{due.label}</span>}
+                  </span>
+                ),
+              }
+            }} />
+          <button className="primary arrange-done" onClick={() => setArranging(false)}>Done</button>
+          {order.length > 0 && <button className="text-btn muted" onClick={resetOrder}>Sort by due date instead</button>}
+        </div>
+      ) : (
       <div className="tasks">
         <ul>{open.map(t => <TaskRow key={t.id} readOnly={readOnly} {...rowProps(t)} />)}</ul>
         {open.length === 0 && <p className="note">{onlyOverdue ? `Nothing overdue${filter === 'all' ? '' : ` for ${filter}`}.` : readOnly ? 'Nothing to do.' : filter === 'all' ? 'Nothing to do. Add something below.' : `No ${filter} jobs right now.`}</p>}
@@ -885,8 +958,10 @@ function ListScreen({ id }: { id: string }) {
           </button>
         )}
         {showDone && <ul>{done.map(t => <TaskRow key={t.id} readOnly={readOnly} {...rowProps(t)} />)}</ul>}
+        {!readOnly && !selecting && all.length > 0 && <p className="note swipe-hint">Swipe a job left to delete it.</p>}
       </div>
-      {readOnly ? null : selecting ? (
+      )}
+      {readOnly || arranging ? null : selecting ? (
         <BulkBar picked={picked} allPicked={visible.length > 0 && picked.length === visible.length}
           onAll={() => setSelected(new Set(picked.length === visible.length ? [] : visible.map(t => t.id)))} />
       ) : (
@@ -907,9 +982,69 @@ function ListScreen({ id }: { id: string }) {
   )
 }
 
+// Only one job row is swiped open at a time: opening another closes this one.
+let closeOpenJob: (() => void) | null = null
+const UNDER_JOB = 88 // width of the Delete button that a left swipe uncovers
+
+/** Swipe a job left (touch) to uncover Delete; swipe it most of the way to delete straight away. */
+function useJobSwipe(t: Task, enabled: boolean) {
+  const [open, setOpen] = useState(false)
+  const [drag, setDrag] = useState<number | null>(null)
+  const g = useRef<{ x: number; y: number; base: number; axis: 'x' | 'y' | null } | null>(null)
+  const moved = useRef(false)
+  const front = useRef<HTMLDivElement>(null)
+  const [close] = useState(() => () => setOpen(false))
+  useEffect(() => () => { if (closeOpenJob === close) closeOpenJob = null }, [close])
+  const setOpenOnly = (on: boolean) => {
+    if (on && closeOpenJob && closeOpenJob !== close) closeOpenJob()
+    closeOpenJob = on ? close : closeOpenJob === close ? null : closeOpenJob
+    setOpen(on)
+  }
+  const rest = open ? -UNDER_JOB : 0
+  const offset = drag ?? rest
+  const handlers = enabled ? {
+    onPointerDown: (e: React.PointerEvent) => {
+      if (e.pointerType === 'mouse') return // mouse users get the bin button instead
+      g.current = { x: e.clientX, y: e.clientY, base: rest, axis: null }
+      moved.current = false
+    },
+    onPointerMove: (e: React.PointerEvent) => {
+      const st = g.current
+      if (!st) return
+      const dx = e.clientX - st.x, dy = e.clientY - st.y
+      if (!st.axis) {
+        if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy)) { st.axis = 'x'; front.current?.setPointerCapture(e.pointerId) }
+        else if (Math.abs(dy) > 10) st.axis = 'y'
+        else return
+      }
+      if (st.axis !== 'x') return
+      moved.current = true
+      const w = front.current?.offsetWidth ?? 400
+      setDrag(Math.max(-w, Math.min(0, st.base + dx)))
+    },
+    onPointerUp: () => {
+      const st = g.current
+      g.current = null
+      if (!st || st.axis !== 'x' || drag === null) { setDrag(null); return }
+      const x = drag, w = front.current?.offsetWidth ?? 400
+      setDrag(null)
+      if (x < -w * 0.5) { setOpenOnly(false); deleteJob(t) }
+      else setOpenOnly(x < -44)
+    },
+    onPointerCancel: () => { g.current = null; setDrag(null) },
+    // A tap that ends a swipe, or a tap on an open row, just closes it.
+    onClickCapture: (e: React.MouseEvent) => {
+      if (moved.current || open) { e.preventDefault(); e.stopPropagation(); moved.current = false; setOpenOnly(false) }
+    },
+  } : {}
+  return { open, offset, dragging: drag !== null, front, handlers }
+}
+
 function TaskRow({ t, onEdit, listName, selected, onSelect, readOnly }: { t: Task; onEdit: () => void; listName?: string; selected?: boolean; onSelect?: () => void; readOnly?: boolean }) {
   const due = dueInfo(t.due)
   const overdue = !t.done && !!due?.overdue
+  const canDelete = !readOnly && !onSelect
+  const sw = useJobSwipe(t, canDelete)
   if (onSelect) {
     return (
       <li className={`task selecting ${t.done ? 'done' : ''} ${selected ? 'picked' : ''} ${overdue ? 'overdue' : ''}`}>
@@ -926,7 +1061,15 @@ function TaskRow({ t, onEdit, listName, selected, onSelect, readOnly }: { t: Tas
     )
   }
   return (
-    <li className={`task ${t.done ? 'done' : ''} ${overdue ? 'overdue' : ''}`}>
+    <li className={`task ${canDelete ? 'swipe' : ''} ${sw.dragging ? 'dragging' : ''} ${t.done ? 'done' : ''} ${overdue ? 'overdue' : ''}`}>
+      {canDelete && (
+        <div className="under under-right" aria-hidden={!sw.open} style={{ opacity: sw.offset < 0 ? 1 : 0 }}>
+          <button className="under-btn delete" tabIndex={sw.open ? 0 : -1} onClick={() => deleteJob(t)} style={{ width: Math.max(UNDER_JOB, -sw.offset) }}>
+            <Icon d={I.bin} />Delete
+          </button>
+        </div>
+      )}
+      <div className="task-front swipe-front" ref={sw.front} style={{ transform: sw.offset ? `translateX(${sw.offset}px)` : undefined }} {...sw.handlers}>
       <button className="check-btn" aria-label={t.done ? `Mark "${t.text}" not done` : `Complete "${t.text}"`} disabled={readOnly} onClick={() => store.toggleTask(t)}>
         <span className={`check ${t.who ?? 'none'}`}>{t.done && <Icon d={I.check} size={13} width={3.2} />}</span>
       </button>
@@ -941,6 +1084,12 @@ function TaskRow({ t, onEdit, listName, selected, onSelect, readOnly }: { t: Tas
           <span className={`who ${t.who ?? 'none'}`} />
         </button>
       )}
+      {canDelete && (
+        <span className="row-tools">
+          <button className="icon-btn bin" title="Delete job" aria-label={`Delete "${t.text}"`} onClick={() => deleteJob(t)}><Icon d={I.bin} size={18} /></button>
+        </span>
+      )}
+      </div>
     </li>
   )
 }
@@ -1061,7 +1210,7 @@ function TaskSheet({ t, onClose, readOnly }: { t: Task; onClose: () => void; rea
         </label>
         </fieldset>
         <button className="primary">Done</button>
-        {!readOnly && <button type="button" className="text-btn danger" onClick={() => { store.deleteTask(t.id); onClose() }}>Delete task</button>}
+        {!readOnly && <button type="button" className="text-btn danger" onClick={() => { deleteJob(t); onClose() }}>Delete task</button>}
       </form>
     </Sheet>
   )

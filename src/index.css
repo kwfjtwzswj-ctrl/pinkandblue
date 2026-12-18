@@ -343,3 +343,18 @@ fieldset:disabled .seg-opt, fieldset:disabled input { opacity: .6; }
   padding-left: max(20px, calc((100vw - 640px) / 2 + 20px)); padding-right: max(20px, calc((100vw - 640px) / 2 + 20px));
 }
 .quick-who { margin: 0 -6px 0 -10px; }
+
+/* ---------- jobs: swipe left to delete (touch), bin on hover (mouse), and manual order ---------- */
+.task.swipe { padding: 0; }
+.task.swipe.overdue { padding: 0; }
+.task-front { flex: 1; min-width: 0; align-self: stretch; min-height: 52px; }
+.task.overdue .task-front { padding: 0 8px; border-radius: 10px; }
+.task-front .row-tools { margin-right: -10px; }
+.list-tools { display: flex; gap: 4px 16px; }
+.arrange-jobs .arrange-row { min-height: 52px; }
+.arrange-job { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 0 4px; font-size: calc(16px * var(--text-scale)); line-height: 1.35; overflow-wrap: anywhere; }
+.arrange-job .who { flex: none; }
+.arrange-jobs > .text-btn { margin-top: 8px; }
+/* With Order and Select beside the chips, let them drop onto their own line on narrow screens. */
+.chips-row { flex-wrap: wrap; }
+.chips-row .list-tools { margin-left: auto; }
