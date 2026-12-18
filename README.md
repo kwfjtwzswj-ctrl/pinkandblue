@@ -31,3 +31,19 @@ To turn it off, run `drop function if exists public.widget_tasks();`.
 
 Hosted on Netlify (see netlify.toml). Any static host works. Build command `npm run build`, output folder `dist`,
 and set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`.
+
+## Say a job (Home Screen button)
+
+`#/say` listens and adds what you say as a job, pink or blue by whoever added it. End with a list's name
+("Buy milk on Shopping") to put it there; otherwise it goes on **New jobs**, made the first time (rename it any time).
+`#/say?text=Buy%20milk` adds that text straight away, which is what the iPhone Shortcut uses.
+
+**iPhone (Shortcuts app)**
+1. Open Safari, go to https://pinkandblue-5ksz.netlify.app and sign in once (Safari keeps its own sign-in, separate from the installed app).
+2. Shortcuts app › **+** › add **Dictate Text** (set Stop Listening to *After Pause*).
+3. Add **URL Encode** (it picks up the Dictated Text).
+4. Add **Text**: `https://pinkandblue-5ksz.netlify.app/#/say?text=` then insert the *URL Encoded Text* variable at the end.
+5. Add **Open URLs**.
+6. Name it "Say a job", then ⋯ › Share › **Add to Home Screen** (pick a pink or blue icon if you like).
+
+**Android**: long-press the installed PINK&BLUE icon and tap **Say a job**, or drag that shortcut onto the Home Screen as its own button.

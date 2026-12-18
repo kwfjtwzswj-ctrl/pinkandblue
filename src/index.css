@@ -343,3 +343,20 @@ fieldset:disabled .seg-opt, fieldset:disabled input { opacity: .6; }
   padding-left: max(20px, calc((100vw - 640px) / 2 + 20px)); padding-right: max(20px, calc((100vw - 640px) / 2 + 20px));
 }
 .quick-who { margin: 0 -6px 0 -10px; }
+
+/* Say a job (#/say) */
+.say-screen { align-items: stretch; }
+.say-mic {
+  align-self: center; width: 132px; height: 132px; border-radius: 50%; margin: 28px 0 8px;
+  display: flex; align-items: center; justify-content: center; background: var(--ink); color: var(--bg);
+  box-shadow: 0 6px 20px rgba(0,0,0,.18);
+}
+.say-mic.pink { background: var(--pink); color: #fff; } .say-mic.blue { background: var(--blue); color: #fff; }
+.say-mic.on { animation: say-pulse 1.2s ease-in-out infinite; }
+@keyframes say-pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.08); } }
+@media (prefers-reduced-motion: reduce) { .say-mic.on { animation: none; outline: 4px solid currentColor; } }
+.say-heard { text-align: center; min-height: 1.5em; font-size: calc(18px * var(--text-scale)); color: var(--ink2); margin: 4px 0 12px; }
+.say-added { display: flex; align-items: center; gap: 12px; padding: 14px 16px; margin-top: 12px; border: 2px solid var(--line, #e5e5e5); border-radius: 14px; }
+.say-added.pink { border-color: var(--pink); } .say-added.blue { border-color: var(--blue); }
+.say-added .note { margin: 2px 0 0; }
+.say-job { font-size: calc(18px * var(--text-scale)); font-weight: 600; }
