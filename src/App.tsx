@@ -4,6 +4,7 @@ import { addLook, type AddLook } from './addButton'
 import type { Colour, List, Profile, Task, Who } from './types'
 import { UNDO_CHOICES, toast, undoSeconds } from './toast'
 import { TEXT_SIZES, textSize } from './textSize'
+import { NEW_JOBS, canListen, listen, parseSpoken } from './voice'
 import { DEFAULT_THEME, PRESETS, contrast, loadCustomTheme, loadTheme, sameTheme, saveCustomTheme, saveTheme, type Theme } from './theme'
 
 // Lists deleted but still inside their undo time are left out everywhere, as if already gone.
@@ -41,6 +42,7 @@ const I = {
   unlock: 'M6 11h12v10H6zM8 11V7a4 4 0 0 1 7.5-2',
   star: 'M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z',
   grip: 'M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01',
+  mic: 'M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3',
   up: 'M6 15l6-6 6 6', down: 'M6 9l6 6 6-6',
 }
 const Star = ({ on, size = 20 }: { on: boolean; size?: number }) => (
@@ -1185,6 +1187,103 @@ function StatusBar() {
   return null
 }
 
+// ---------- Say a job (Home Screen button) ----------
+// #/say listens and adds what you say. #/say?text=... adds that text straight away (the iPhone Shortcut
+// dictates, then opens this). "... on the Shopping list" puts it on Shopping; otherwise it goes on
+// "New jobs", which is made the first time. The job is pink or blue by whoever added it.
+const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+interface Added { taskId: string; text: string; listId: string; listName: string; colour: Colour | undefined }
+function SayScreen({ text }: { text: string | null }) {
+  const s = useStore()
+  const me = store.me()
+  const [heard, setHeard] = useState('')
+  const [hearing, setHearing] = useState(false)
+  const [msg, setMsg] = useState<string | null>(null)
+  const [typed, setTyped] = useState('')
+  const [added, setAdded] = useState<Added | null>(null)
+  const stop = useRef<(() => void) | null>(null)
+  const done = useRef(false)
+
+  const save = (said: string) => {
+    const st = store.get()
+    const lists = Object.values(st.lists).filter(l => isActive(st, l) && !isReadOnly(l))
+    const newJobs = lists.find(l => l.name.trim().toLowerCase() === NEW_JOBS.toLowerCase())
+    // "New jobs" can be named even before it exists.
+    const { text: job, list } = parseSpoken<{ name: string; id?: string }>(said, newJobs ? lists : [...lists, { name: NEW_JOBS }])
+    if (!job) { setMsg("I didn't catch a job there. Try again?"); return }
+    const target = list?.id ? list : newJobs
+    const listId = target?.id ?? store.createList(NEW_JOBS)
+    const colour = store.me()?.colour
+    const taskId = store.addTask(listId, job, colour ?? null)
+    setAdded({ taskId, text: job, listId, listName: target?.name ?? NEW_JOBS, colour })
+    setMsg(null); setHeard(''); setTyped('')
+  }
+
+  const startListening = () => {
+    if (!canListen) { setMsg('This browser can’t listen. Type the job, or tap the microphone on your keyboard.'); return }
+    setAdded(null); setMsg(null); setHeard(''); setHearing(true)
+    stop.current = listen(setHeard, (said, error) => {
+      setHearing(false); stop.current = null
+      if (said) save(said)
+      else if (error === 'not-allowed' || error === 'service-not-allowed') setMsg('Microphone is blocked. Allow it for this site, or type the job below.')
+      else setMsg((error && error !== 'no-speech' && error !== 'aborted' ? `Couldn’t listen (${error}). Tap to try again.` : 'I didn’t hear anything. Tap to try again.')
+        + (IOS ? ' If the mic keeps playing up on iPhone, the Say a job Shortcut is more reliable (see the setup steps).' : ''))
+    })
+  }
+
+  // Once your lists have loaded: add the text the Shortcut sent, or start listening.
+  useEffect(() => {
+    if (!s.ready || done.current) return
+    done.current = true
+    if (text) {
+      save(text)
+      history.replaceState(null, '', '#/say') // so a reload doesn't add it twice
+    } else startListening()
+    return () => stop.current?.()
+  }, [s.ready])
+
+  const undo = () => {
+    if (!added) return
+    store.deleteTask(added.taskId)
+    toast.show('Job removed'); setAdded(null)
+  }
+  const tint = me?.colour ?? ''
+  return (
+    <main className="screen say-screen">
+      <button className="back" onClick={() => go('#/')}><Icon d={I.back} size={22} />Job Lists</button>
+      <h1>Say a job</h1>
+      <p className="note">Say the job, like “Buy milk”. To pick a list, end with its name: “Buy milk on Shopping”. Otherwise it goes on <b>{NEW_JOBS}</b>.</p>
+      {!s.ready && <p className="note">Loading your lists…</p>}
+      {added && (
+        <div className={`say-added ${added.colour ?? ''}`} role="status">
+          <span className={`who ${added.colour ?? ''}`} />
+          <div className="grow">
+            <div className="say-job">{added.text}</div>
+            <div className="note">Added to <b>{added.listName}</b></div>
+          </div>
+        </div>
+      )}
+      {added && (
+        <div className="row-btns">
+          <button className="text-btn" onClick={undo}>Undo</button>
+          <a className="text-btn" href={`#/list/${added.listId}`}>Open {added.listName}</a>
+        </div>
+      )}
+      <button className={`say-mic ${tint} ${hearing ? 'on' : ''}`} disabled={!s.ready}
+        onClick={() => (hearing ? stop.current?.() : startListening())}
+        aria-label={hearing ? 'Stop listening' : added ? 'Say another job' : 'Start listening'}>
+        <Icon d={I.mic} size={44} width={2} />
+      </button>
+      <p className="say-heard" aria-live="polite">{hearing ? (heard || 'Listening…') : added ? 'Tap to say another' : 'Tap and speak'}</p>
+      {msg && <p className="note error">{msg}</p>}
+      <form className="inline-add" onSubmit={e => { e.preventDefault(); if (typed.trim()) save(typed) }}>
+        <input aria-label="Or type the job" placeholder="Or type it here" value={typed} onChange={e => setTyped(e.target.value)} enterKeyHint="done" />
+        <button className="primary small" disabled={!typed.trim() || !s.ready}>Add</button>
+      </form>
+    </main>
+  )
+}
+
 export default function App() {
   const s = useStore()
   const hash = useHash()
@@ -1192,6 +1291,8 @@ export default function App() {
   const listId = hash.match(/^#\/list\/([\w-]+)/)?.[1]
   const jobsRoute = hash.match(/^#\/jobs\/(all|pink|blue)(\/overdue)?$/)
   const jobs = jobsRoute?.[1] as Filter | undefined
+  const say = hash.match(/^#\/say(?:\?(.*))?$/)
+  const sayText = say?.[1] ? new URLSearchParams(say[1]).get('text') : null
   const shelf = hash.match(/^#\/(archived|hidden)$/)?.[1] as 'archived' | 'hidden' | undefined
   const me = store.me()
   let body: ReactNode
@@ -1206,6 +1307,7 @@ export default function App() {
     </main>
   )
   else if (joinCode) body = <><ListsScreen /><JoinSheet initial={joinCode} onClose={() => go('#/')} /></>
+  else if (say) body = <SayScreen key={hash} text={sayText?.trim() || null} />
   else if (listId) body = <ListScreen id={listId} />
   else if (jobs) body = <JobsScreen colour={jobs} overdue={!!jobsRoute?.[2]} />
   else if (shelf) body = <ShelfScreen kind={shelf} />

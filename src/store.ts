@@ -278,9 +278,11 @@ class Store {
     this.set({ lists })
   }
 
-  addTask(list_id: string, text: string, who: Who) {
+  /** Add a job and return its id. */
+  addTask(list_id: string, text: string, who: Who): string {
     const row: Task = { id: uid(), list_id, text, who, due: null, done: false, done_at: null, created_by: this.state.userId!, created_at: now() }
     this.push({ kind: 'insert', table: 'tasks', row: row as unknown as Record<string, unknown> })
+    return row.id
   }
   updateTask(id: string, patch: Partial<Task>) { this.push({ kind: 'update', table: 'tasks', id, patch }) }
   /** Apply the same change to several tasks at once (bulk edit). */

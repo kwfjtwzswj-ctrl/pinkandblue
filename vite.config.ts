@@ -16,6 +16,8 @@ export default defineConfig({
         display: 'standalone',
         background_color: '#FFFFFF',
         theme_color: '#FFFFFF',
+        // Android: long-press the app icon for "Say a job", or drag it out onto the Home Screen as its own button.
+        shortcuts: [{ name: 'Say a job', short_name: 'Say a job', description: 'Add a job by voice', url: '/#/say', icons: [{ src: 'icon-192.png', sizes: '192x192' }] }],
         icons: [
           { src: 'icon-192.png', sizes: '192x192', type: 'image/png' },
           { src: 'icon-512.png', sizes: '512x512', type: 'image/png' },
