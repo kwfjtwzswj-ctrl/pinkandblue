@@ -1191,6 +1191,7 @@ function StatusBar() {
 // #/say listens and adds what you say. #/say?text=... adds that text straight away (the iPhone Shortcut
 // dictates, then opens this). "... on the Shopping list" puts it on Shopping; otherwise it goes on
 // "New jobs", which is made the first time. The job is pink or blue by whoever added it.
+const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
 interface Added { taskId: string; text: string; listId: string; listName: string; colour: Colour | undefined }
 function SayScreen({ text }: { text: string | null }) {
   const s = useStore()
@@ -1225,7 +1226,8 @@ function SayScreen({ text }: { text: string | null }) {
       setHearing(false); stop.current = null
       if (said) save(said)
       else if (error === 'not-allowed' || error === 'service-not-allowed') setMsg('Microphone is blocked. Allow it for this site, or type the job below.')
-      else setMsg(error && error !== 'no-speech' && error !== 'aborted' ? `Couldn’t listen (${error}). Tap to try again.` : 'I didn’t hear anything. Tap to try again.')
+      else setMsg((error && error !== 'no-speech' && error !== 'aborted' ? `Couldn’t listen (${error}). Tap to try again.` : 'I didn’t hear anything. Tap to try again.')
+        + (IOS ? ' If the mic keeps playing up on iPhone, the Say a job Shortcut is more reliable (see the setup steps).' : ''))
     })
   }
 
