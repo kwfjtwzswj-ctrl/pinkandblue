@@ -368,3 +368,11 @@ fieldset:disabled .seg-opt, fieldset:disabled input { opacity: .6; }
 .with-avatar { display: flex; align-items: center; gap: 10px; }
 a.text-btn { text-decoration: none; }
 .settings-section > fieldset > legend { font-size: calc(17px * var(--text-scale)); font-weight: 700; color: var(--ink); margin-bottom: 8px; }
+
+/* passkeys */
+.secondary { height: 52px; border-radius: 14px; border: 1.5px solid var(--line); background: var(--bg); color: var(--ink); font-size: calc(16px * var(--text-scale)); font-weight: 600; }
+.or { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: calc(13px * var(--text-scale)); margin: 4px 0; }
+.or::before, .or::after { content: ''; flex: 1; border-top: 1px solid var(--line); }
+.passkey-list { display: flex; flex-direction: column; }
+.passkey-list li { display: flex; align-items: center; gap: 12px; min-height: 52px; font-size: calc(15px * var(--text-scale)); font-weight: 500; }
+.passkey-list li > svg { color: var(--ink2); flex: none; }
