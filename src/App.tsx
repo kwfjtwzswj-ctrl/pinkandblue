@@ -138,6 +138,8 @@ function Wordmark() {
 
 // ---------- sign in ----------
 type AuthMode = 'start' | 'code' | 'password' | 'reset' | 'up'
+const IN_HOME_SCREEN_APP = typeof window !== 'undefined' && (window.matchMedia('(display-mode: standalone)').matches || (navigator as { standalone?: boolean }).standalone === true)
+const IS_APPLE = typeof navigator !== 'undefined' && (/iPhone|iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1))
 const titles: Record<AuthMode, string> = { start: 'Sign in', code: 'Check your email', password: 'Sign in with password', reset: 'Reset password', up: 'Create account' }
 
 function AuthScreen() {
@@ -146,6 +148,7 @@ function AuthScreen() {
   const [password, setPassword] = useState('')
   const [code, setCode] = useState('')
   const [creating, setCreating] = useState(false)
+  const [haveCode, setHaveCode] = useState(false)
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState<string | null>(null)
   const to = (m: AuthMode) => { setMode(m); setMsg(null) }
@@ -157,7 +160,7 @@ function AuthScreen() {
   const passkey = () => run(async () => { await store.signInWithPasskey() })
   const sendEmail = (e: FormEvent, create: boolean) => {
     e.preventDefault()
-    run(async () => { await store.sendSignInEmail(email, create); setCreating(create); setCode(''); setMode('code') })
+    run(async () => { await store.sendSignInEmail(email, create); setCreating(create); setCode(''); setHaveCode(false); setMode('code') })
   }
   const submit = (e: FormEvent) => {
     e.preventDefault()
@@ -185,7 +188,7 @@ function AuthScreen() {
           </>}
           <form className="stack" onSubmit={e => sendEmail(e, false)}>
             {emailField}
-            <button className={PASSKEYS ? 'secondary' : 'primary'} disabled={busy}>Email me a sign-in code</button>
+            <button className={PASSKEYS ? 'secondary' : 'primary'} disabled={busy}>Email me a sign-in link</button>
           </form>
           {!PASSKEYS && status}
           <button type="button" className="link-btn" onClick={() => to('password')}>Use my password instead</button>
@@ -194,20 +197,23 @@ function AuthScreen() {
       )}
       {mode === 'up' && (
         <form className="stack" onSubmit={e => sendEmail(e, true)}>
-          <p className="note">No password needed. We'll email you a code, and then you can add a passkey.</p>
+          <p className="note">No password needed. We'll email you a link, and then you can add a passkey.</p>
           {emailField}
-          <button className="primary" disabled={busy}>{busy ? 'One moment…' : 'Email me a code'}</button>
+          <button className="primary" disabled={busy}>{busy ? 'One moment…' : 'Email me a link'}</button>
           {status}
           <button type="button" className="link-btn" onClick={() => to('start')}>Back to sign in</button>
         </form>
       )}
       {mode === 'code' && (
         <form className="stack" onSubmit={submit}>
-          <p className="note">We sent an email to {email}. Type the code from it here, or tap the link in it{creating ? '' : ' on this device'}.</p>
-          <label className="field">Code<input inputMode="numeric" autoComplete="one-time-code" pattern="[0-9 ]{6,10}" required autoFocus value={code} onChange={e => setCode(e.target.value)} /></label>
-          <button className="primary" disabled={busy}>{busy ? 'One moment…' : 'Sign in'}</button>
+          <p className="note">We sent a sign-in link to {email}. Open the email on this device and tap the link.</p>
+          {IN_HOME_SCREEN_APP && IS_APPLE && <p className="note">On iPhone and iPad the link opens in Safari. Sign in there and add a passkey when asked. Then this app can use the passkey too.</p>}
+          {haveCode ? <>
+            <label className="field">Code<input inputMode="numeric" autoComplete="one-time-code" pattern="[0-9 ]{6,10}" required autoFocus value={code} onChange={e => setCode(e.target.value)} /></label>
+            <button className="primary" disabled={busy}>{busy ? 'One moment…' : 'Sign in'}</button>
+          </> : <button type="button" className="link-btn" onClick={() => setHaveCode(true)}>Got a code instead?</button>}
           {status}
-          <button type="button" className="link-btn" disabled={busy} onClick={e => sendEmail(e, creating)}>Send a new code</button>
+          <button type="button" className="link-btn" disabled={busy} onClick={e => sendEmail(e, creating)}>Send another email</button>
           <button type="button" className="link-btn" onClick={() => to('start')}>Back</button>
         </form>
       )}
