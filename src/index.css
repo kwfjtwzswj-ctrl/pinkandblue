@@ -360,3 +360,11 @@ fieldset:disabled .seg-opt, fieldset:disabled input { opacity: .6; }
 .say-added.pink { border-color: var(--pink); } .say-added.blue { border-color: var(--blue); }
 .say-added .note { margin: 2px 0 0; }
 .say-job { font-size: calc(18px * var(--text-scale)); font-weight: 600; }
+
+/* Settings page */
+.settings-section { margin-top: 12px; padding-top: 16px; border-top: 1px solid var(--line); }
+.settings-screen h1 + .settings-section { border-top: 0; padding-top: 0; }
+.settings-section h2 { font-size: calc(17px * var(--text-scale)); }
+.with-avatar { display: flex; align-items: center; gap: 10px; }
+a.text-btn { text-decoration: none; }
+.settings-section > fieldset > legend { font-size: calc(17px * var(--text-scale)); font-weight: 700; color: var(--ink); margin-bottom: 8px; }

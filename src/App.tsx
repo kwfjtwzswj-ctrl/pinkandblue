@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react'
-import { DEMO, listPrefs, store } from './store'
+import { DEMO, RECOVERY, listPrefs, store } from './store'
 import { addLook, type AddLook } from './addButton'
 import type { Colour, List, Profile, Task, Who } from './types'
 import { UNDO_CHOICES, toast, undoSeconds } from './toast'
@@ -44,6 +44,8 @@ const I = {
   grip: 'M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01',
   mic: 'M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3',
   up: 'M6 15l6-6 6 6', down: 'M6 9l6 6 6-6',
+  cog: 'M12.2 2h-.4a2 2 0 0 0-2 2v.2a2 2 0 0 1-1 1.7l-.4.3a2 2 0 0 1-2 0l-.2-.1a2 2 0 0 0-2.7.7l-.2.4a2 2 0 0 0 .7 2.7l.2.1a2 2 0 0 1 1 1.7v.5a2 2 0 0 1-1 1.7l-.2.1a2 2 0 0 0-.7 2.7l.2.4a2 2 0 0 0 2.7.7l.2-.1a2 2 0 0 1 2 0l.4.3a2 2 0 0 1 1 1.7v.2a2 2 0 0 0 2 2h.4a2 2 0 0 0 2-2v-.2a2 2 0 0 1 1-1.7l.4-.3a2 2 0 0 1 2 0l.2.1a2 2 0 0 0 2.7-.7l.2-.4a2 2 0 0 0-.7-2.7l-.2-.1a2 2 0 0 1-1-1.7v-.5a2 2 0 0 1 1-1.7l.2-.1a2 2 0 0 0 .7-2.7l-.2-.4a2 2 0 0 0-2.7-.7l-.2.1a2 2 0 0 1-2 0l-.4-.3a2 2 0 0 1-1-1.7V4a2 2 0 0 0-2-2zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
+  key: 'M15 7a3 3 0 1 1 0 .01M13 10l-9 9v2h3l1-1v-2h2v-2h2l1.5-1.5',
 }
 const Star = ({ on, size = 20 }: { on: boolean; size?: number }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill={on ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth={2}
@@ -136,7 +138,7 @@ function Wordmark() {
 
 // ---------- sign in ----------
 function AuthScreen() {
-  const [mode, setMode] = useState<'in' | 'up'>('in')
+  const [mode, setMode] = useState<'in' | 'up' | 'reset'>('in')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
@@ -144,7 +146,8 @@ function AuthScreen() {
   const submit = async (e: FormEvent) => {
     e.preventDefault(); setBusy(true); setMsg(null)
     try {
-      if (mode === 'in') await store.signIn(email, password)
+      if (mode === 'reset') { await store.sendPasswordReset(email); setMsg(`If ${email} has an account, a reset link is on its way. Open it on this device to choose a new password.`) }
+      else if (mode === 'in') await store.signIn(email, password)
       else if (await store.signUp(email, password)) setMsg('Check your email and tap the link to confirm, then sign in here.')
     } catch (err) { setMsg((err as Error).message) }
     setBusy(false)
@@ -152,14 +155,16 @@ function AuthScreen() {
   return (
     <main className="screen center">
       <Wordmark />
-      <h1>{mode === 'in' ? 'Sign in' : 'Create account'}</h1>
+      <h1>{mode === 'in' ? 'Sign in' : mode === 'up' ? 'Create account' : 'Reset password'}</h1>
       <form className="stack" onSubmit={submit}>
+        {mode === 'reset' && <p className="note">Type your email and we'll send you a link to choose a new password.</p>}
         <label className="field">Email<input type="email" autoComplete="email" required value={email} onChange={e => setEmail(e.target.value)} /></label>
-        <label className="field">Password<input type="password" autoComplete={mode === 'in' ? 'current-password' : 'new-password'} minLength={6} required value={password} onChange={e => setPassword(e.target.value)} /></label>
-        <button className="primary" disabled={busy}>{busy ? 'One moment…' : mode === 'in' ? 'Sign in' : 'Create account'}</button>
+        {mode !== 'reset' && <label className="field">Password<input type="password" autoComplete={mode === 'in' ? 'current-password' : 'new-password'} minLength={6} required value={password} onChange={e => setPassword(e.target.value)} /></label>}
+        <button className="primary" disabled={busy}>{busy ? 'One moment…' : mode === 'in' ? 'Sign in' : mode === 'up' ? 'Create account' : 'Email me a reset link'}</button>
         {msg && <p className="note" role="status">{msg}</p>}
+        {mode === 'in' && <button type="button" className="link-btn" onClick={() => { setMode('reset'); setMsg(null) }}>Forgot your password?</button>}
         <button type="button" className="link-btn" onClick={() => { setMode(mode === 'in' ? 'up' : 'in'); setMsg(null) }}>
-          {mode === 'in' ? 'New here? Create an account' : 'Already have an account? Sign in'}
+          {mode === 'in' ? 'New here? Create an account' : 'Back to sign in'}
         </button>
       </form>
     </main>
@@ -188,6 +193,47 @@ function ProfileForm({ me, onDone }: { me: Profile | null; onDone?: () => void }
       </fieldset>
       <button className="primary" disabled={!name.trim() || !colour}>Save</button>
     </form>
+  )
+}
+
+// ---------- password ----------
+/** Choose a new password. From Settings it asks for the current one first; from a reset link it doesn't. */
+function PasswordForm({ needCurrent, onDone }: { needCurrent: boolean; onDone: () => void }) {
+  const [current, setCurrent] = useState('')
+  const [next, setNext] = useState('')
+  const [again, setAgain] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState<string | null>(null)
+  const mismatch = again.length > 0 && next !== again
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    if (next !== again) return
+    setBusy(true); setMsg(null)
+    try { await store.changePassword(next, needCurrent ? current : undefined); toast.show('Password changed'); onDone() }
+    catch (err) { setMsg((err as Error).message) }
+    setBusy(false)
+  }
+  return (
+    <form className="stack" onSubmit={submit}>
+      {needCurrent && <label className="field">Current password<input type="password" autoComplete="current-password" required value={current} onChange={e => setCurrent(e.target.value)} /></label>}
+      <label className="field">New password<input type="password" autoComplete="new-password" minLength={6} required value={next} onChange={e => setNext(e.target.value)} /></label>
+      <label className="field">New password again<input type="password" autoComplete="new-password" minLength={6} required value={again} onChange={e => setAgain(e.target.value)} /></label>
+      {mismatch && <p className="note error" role="status">The two new passwords don't match.</p>}
+      {msg && <p className="note error" role="status">{msg}</p>}
+      <button className="primary" disabled={busy || mismatch}>{busy ? 'One moment…' : 'Save new password'}</button>
+    </form>
+  )
+}
+
+/** Shown after opening a "reset your password" email link: that link has signed you in, now pick a new password. */
+function RecoveryScreen({ onDone }: { onDone: () => void }) {
+  return (
+    <main className="screen center">
+      <Wordmark />
+      <h1>Choose a new password</h1>
+      <PasswordForm needCurrent={false} onDone={onDone} />
+      <button type="button" className="link-btn" onClick={onDone}>Not now</button>
+    </main>
   )
 }
 
@@ -319,15 +365,12 @@ function UndoPicker() {
 // ---------- lists ----------
 function ListsScreen() {
   const s = useStore()
-  const me = store.me()
   const [adding, setAdding] = useState(false)
   const [name, setName] = useState('')
   const [joining, setJoining] = useState(false)
-  const [settings, setSettings] = useState(false)
   const [more, setMore] = useState(false)
   const [openRow, setOpenRow] = useState<{ id: string; side: Side } | null>(null)
   const [deleting, setDeleting] = useState<List | null>(null)
-  const [arranging, setArranging] = useState(false)
   const look = useAddLook()
   const all = Object.values(s.lists).sort((a, b) => a.created_at.localeCompare(b.created_at))
   const lists = inOrder(s, all.filter(l => isActive(s, l)))
@@ -351,22 +394,18 @@ function ListsScreen() {
         <Wordmark />
         <span className="top-right">
           <button className="icon-btn" aria-label="More: archived and hidden lists" onClick={() => setMore(true)}><Icon d={I.more} size={22} width={3} /></button>
-          <button className="icon-btn" aria-label="Settings" onClick={() => setSettings(true)}><Avatar p={me ?? undefined} size={32} /></button>
+          <a className="icon-btn" href="#/settings" aria-label="Settings" title="Settings"><Icon d={I.cog} size={24} width={2} /></a>
         </span>
       </header>
       <h1 aria-label="Job Lists"><span className="pink-t">JOB</span><span className="blue-t">LISTS</span></h1>
       <JobTiles />
-      {arranging ? <ArrangeLists lists={lists} mainId={main?.id ?? null} /> : (
-        <ul className="lists">
-          {lists.map(l => <ListRow key={l.id} l={l} isMain={l.id === main?.id} actions={actions} open={openRow?.id === l.id ? openRow.side : null}
-            onOpen={side => setOpenRow(side ? { id: l.id, side } : null)} />)}
-        </ul>
-      )}
-      {lists.length > 0 && !arranging && <p className="note swipe-hint">Swipe a list right to archive it, or left to hide or delete it.</p>}
+      <ul className="lists">
+        {lists.map(l => <ListRow key={l.id} l={l} isMain={l.id === main?.id} actions={actions} open={openRow?.id === l.id ? openRow.side : null}
+          onOpen={side => setOpenRow(side ? { id: l.id, side } : null)} />)}
+      </ul>
+      {lists.length > 0 && <p className="note swipe-hint">Swipe a list right to archive it, or left to hide or delete it.</p>}
       {lists.length === 0 && !adding && <p className="note">No lists yet. Make one, or join your partner's with their invite code.</p>}
-      {arranging ? (
-        <button className="primary arrange-done" onClick={() => setArranging(false)}>Done</button>
-      ) : adding ? (
+      {adding ? (
         <form className="inline-add" onSubmit={create}>
           <input autoFocus aria-label="List name" placeholder="List name" value={name} onChange={e => setName(e.target.value)} onBlur={() => !name && setAdding(false)} />
           <button className="primary small">Create</button>
@@ -375,10 +414,10 @@ function ListsScreen() {
         <div className="row-btns">
           <button className="text-btn" onClick={() => setAdding(true)}><Icon d={I.plus} size={18} />New list</button>
           <button className="text-btn muted" onClick={() => setJoining(true)}><Icon d={I.link} size={18} />Join with a code</button>
-          {lists.length > 0 && <button className="text-btn muted" onClick={() => { setOpenRow(null); setArranging(true) }}><Icon d={I.grip} size={18} width={3.2} />Order &amp; main list</button>}
+          {lists.length > 0 && <a className="text-btn muted" href="#/list-settings"><Icon d={I.grip} size={18} width={3.2} />List settings</a>}
         </div>
       )}
-      {!arranging && !adding && <QuickAdd lists={lists} main={main} />}
+      {!adding && <QuickAdd lists={lists} main={main} />}
       {joining && <JoinSheet onClose={() => setJoining(false)} />}
       {more && (
         <Sheet title="More" onClose={() => setMore(false)}>
@@ -395,17 +434,6 @@ function ListsScreen() {
         </Sheet>
       )}
       {deleting && <DeleteSheet list={deleting} onClose={() => setDeleting(null)} />}
-      {settings && (
-        <Sheet title="You" onClose={() => setSettings(false)}>
-          <ProfileForm me={me} onDone={() => setSettings(false)} />
-          <ThemePicker />
-          <TextSizePicker />
-          <AddButtonPicker mine={me?.colour} />
-          <UndoPicker />
-          {!DEMO && <p className="note">Signed in as {s.email}</p>}
-          <button className="text-btn danger" onClick={() => store.signOut()}>{DEMO ? 'Clear demo data' : 'Sign out'}</button>
-        </Sheet>
-      )}
     </main>
   )
 }
@@ -483,7 +511,9 @@ function ArrangeLists({ lists, mainId }: { lists: List[]; mainId: string | null 
   }
   return (
     <>
-      <p className="note">Drag <Icon d={I.grip} size={14} width={3.2} /> to put your lists in order. Tap a star to make that list your main list: <b>Add a job</b> on this screen puts jobs there. Only you see your order and main list.</p>
+      <p className="note">Drag <Icon d={I.grip} size={14} width={3.2} /> or use the arrows to put your lists in order.</p>
+      <p className="note">Tap a <Star on={false} size={14} /> to make that list your main list. Jobs you add with the big add button on the Job Lists screen go into your main list.</p>
+      <p className="note">Only you see your order and your main list.</p>
       <ul className="lists arrange">
         {ids.map((id, i) => {
           const l = byId[id], isMain = id === mainId, dragging = drag?.id === id
@@ -668,6 +698,76 @@ function ListRow({ l, isMain, actions, open, onOpen }: { l: List; isMain: boolea
         </span>
       </div>
     </li>
+  )
+}
+
+// ---------- settings ----------
+function SettingsScreen() {
+  const s = useStore()
+  const me = store.me()
+  const [pw, setPw] = useState(false)
+  const [resetSent, setResetSent] = useState(false)
+  const sendReset = async () => {
+    try { await store.sendPasswordReset(s.email ?? ''); setResetSent(true) } catch (err) { toast.show((err as Error).message) }
+  }
+  return (
+    <main className="screen settings-screen">
+      <header className="top">
+        <button className="back" onClick={() => go('#/')}><Icon d={I.back} size={22} />Job Lists</button>
+      </header>
+      <h1>Settings</h1>
+      <section className="stack settings-section">
+        <h2 className="with-avatar"><Avatar p={me ?? undefined} size={28} />You</h2>
+        <ProfileForm me={me} onDone={() => toast.show('Saved')} />
+      </section>
+      <section className="stack settings-section">
+        <h2>Lists</h2>
+        <nav className="menu-list">
+          <a href="#/list-settings">
+            <Icon d={I.grip} width={3} /><span className="grow">List settings<span className="meta">Put your lists in order and pick your main list</span></span><Icon d={I.next} size={16} />
+          </a>
+        </nav>
+      </section>
+      <section className="settings-section"><ThemePicker /></section>
+      <TextSizePicker />
+      <AddButtonPicker mine={me?.colour} />
+      <UndoPicker />
+      {!DEMO && (
+        <section className="stack add-look">
+          <h2>Password</h2>
+          {pw ? <PasswordForm needCurrent onDone={() => setPw(false)} /> : (
+            <button type="button" className="text-btn" onClick={() => setPw(true)}><Icon d={I.key} size={18} />Change password</button>
+          )}
+          {resetSent ? <p className="note" role="status">A reset link is on its way to {s.email}. Open it on this device to choose a new password.</p> : (
+            <button type="button" className="text-btn muted" onClick={sendReset}>Forgot it? Email me a reset link</button>
+          )}
+          <p className="note">For your safety nobody can see your password, not even you or us. It's stored scrambled, so if you forget it, a reset link is the way back in.</p>
+        </section>
+      )}
+      <section className="stack add-look">
+        <h2>Account</h2>
+        {!DEMO && <p className="note">Signed in as {s.email}</p>}
+        <button className="text-btn danger" onClick={() => store.signOut()}>{DEMO ? 'Clear demo data' : 'Sign out'}</button>
+      </section>
+    </main>
+  )
+}
+
+function ListSettingsScreen() {
+  const s = useStore()
+  const all = Object.values(s.lists).sort((a, b) => a.created_at.localeCompare(b.created_at))
+  const lists = inOrder(s, all.filter(l => isActive(s, l)))
+  const main = mainList(s)
+  return (
+    <main className="screen">
+      <header className="top">
+        <button className="back" onClick={() => go('#/')}><Icon d={I.back} size={22} />Job Lists</button>
+        <a className="text-btn muted" href="#/settings"><Icon d={I.cog} size={18} width={2} />Settings</a>
+      </header>
+      <h1>List settings</h1>
+      {lists.length === 0 ? <p className="note">No lists yet.</p> : <ArrangeLists lists={lists} mainId={main?.id ?? null} />}
+      <button className="primary arrange-done" onClick={() => go('#/')}>Done</button>
+    </main>
   )
 }
 
@@ -1133,7 +1233,7 @@ function ListMenu({ list, isOwner, onClose }: { list: List; isOwner: boolean; on
           </button>
         ) : (
           <button onClick={done(() => { const was = listPrefs(s).main; store.setMainList(list.id); toast.show(`"${list.name}" is now your main list`, () => store.setMainList(was)) })}>
-            <Star on={false} /><span className="grow">Make this my main list<span className="meta">Add a job on the Lists screen puts jobs here</span></span>
+            <Star on={false} /><span className="grow">Make this my main list<span className="meta">Jobs you add on the Job Lists screen go here</span></span>
           </button>
         ))}
         {isOwner ? (
@@ -1295,9 +1395,11 @@ export default function App() {
   const sayText = say?.[1] ? new URLSearchParams(say[1]).get('text') : null
   const shelf = hash.match(/^#\/(archived|hidden)$/)?.[1] as 'archived' | 'hidden' | undefined
   const me = store.me()
+  const [recovering, setRecovering] = useState(RECOVERY)
   let body: ReactNode
   if (!s.ready && !s.userId) body = <main className="screen center"><Wordmark /></main>
   else if (!s.userId) body = <AuthScreen />
+  else if (recovering && !DEMO) body = <RecoveryScreen onDone={() => { setRecovering(false); go('#/') }} />
   else if (!me) body = (
     <main className="screen center">
       <Wordmark />
@@ -1311,6 +1413,8 @@ export default function App() {
   else if (listId) body = <ListScreen id={listId} />
   else if (jobs) body = <JobsScreen colour={jobs} overdue={!!jobsRoute?.[2]} />
   else if (shelf) body = <ShelfScreen kind={shelf} />
+  else if (hash === '#/settings') body = <SettingsScreen />
+  else if (hash === '#/list-settings') body = <ListSettingsScreen />
   else body = <ListsScreen />
   return <>{body}<StatusBar /><Toaster /></>
 }
