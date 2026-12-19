@@ -229,7 +229,7 @@ class Store {
     if (msg) throw new Error(msg)
     return false
   }
-  /** Email a sign-in link and code. With create false it won't make a new account. */
+  /** Email a sign-in link (and a code, if the email template includes one). With create false it won't make a new account. */
   async sendSignInEmail(email: string, create = false) {
     const { error } = await this.sb!.auth.signInWithOtp({ email, options: { shouldCreateUser: create, emailRedirectTo: location.origin + location.pathname } })
     if (error) {
@@ -237,7 +237,7 @@ class Store {
       throw error
     }
   }
-  /** Sign in with the 6-digit code from the sign-in email. Handy in an installed app, where the link would open in the browser instead. */
+  /** Sign in with the code from the sign-in email, for when the email template includes {{ .Token }}. */
   async verifyEmailCode(email: string, code: string) {
     const { error } = await this.sb!.auth.verifyOtp({ email, token: code.replace(/\D/g, ''), type: 'email' })
     if (error) throw new Error(/expired|invalid/i.test(error.message) ? "That code didn't work. It may have expired, so ask for a new one." : error.message)
