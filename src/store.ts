@@ -8,6 +8,36 @@ export const DEMO = !URL || !KEY
 const CACHE = 'pinkandblue-cache-v1'
 /** True when this page was opened from a "reset your password" email link. Read before Supabase clears the link. */
 export const RECOVERY = typeof location !== 'undefined' && /type=recovery/.test(location.hash)
+/** True when this page was opened from a sign-in email link. Read before Supabase clears the link. */
+const LINK_SIGN_IN = typeof location !== 'undefined' && /type=(magiclink|signup)/.test(location.hash)
+/** Can this browser make and use passkeys? */
+export const PASSKEYS = typeof window !== 'undefined' && 'PublicKeyCredential' in window && !!navigator.credentials
+/** Set when someone signs in without a passkey, so the app can offer to add one on this device. */
+const OFFER_PASSKEY = 'pb.offerPasskey'
+/** Set once this device has a passkey for this person, so we stop offering. */
+const PASSKEY_HERE = 'pb.passkeyHere'
+if (LINK_SIGN_IN) localStorage.setItem(OFFER_PASSKEY, '1')
+
+/** A short name for this device, used to label its passkey, e.g. "iPhone" or "Windows PC". */
+export function deviceName() {
+  const ua = navigator.userAgent
+  if (/iPhone/.test(ua)) return 'iPhone'
+  if (/iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return 'iPad'
+  if (/Android/.test(ua)) return 'Android phone'
+  if (/Windows/.test(ua)) return 'Windows PC'
+  if (/Macintosh/.test(ua)) return 'Mac'
+  return 'This device'
+}
+
+/** Turn browser and server passkey errors into plain words. Returns null when the person just cancelled. */
+function passkeyMessage(err: { name?: string; code?: string; message?: string }) {
+  const code = err.code ?? ''
+  if (err.name === 'NotAllowedError' || code === 'ERROR_CEREMONY_ABORTED' || /not allowed|cancel|timed out/i.test(err.message ?? '')) return null
+  if (code === 'ERROR_AUTHENTICATOR_PREVIOUSLY_REGISTERED') return 'This device already has a passkey for you.'
+  if (code === 'ERROR_INVALID_DOMAIN' || code === 'ERROR_INVALID_RP_ID') return "Passkeys aren't switched on for this web address yet."
+  if (/passkey.*(disabled|not enabled)/i.test(err.message ?? '')) return "Passkeys aren't switched on in Supabase yet."
+  return err.message || 'Something went wrong with the passkey.'
+}
 
 const empty: State = {
   ready: false, userId: null, email: null, profiles: {}, lists: {}, members: [], tasks: {}, hidden: [], pendingDeletes: {}, localPrefs: { order: [], main: null },
@@ -189,6 +219,59 @@ class Store {
   async signIn(email: string, password: string) {
     const { error } = await this.sb!.auth.signInWithPassword({ email, password })
     if (error) throw error
+    localStorage.setItem(OFFER_PASSKEY, '1')
+  }
+  /** Sign in with a passkey: Face ID, Touch ID, a fingerprint, or a phone's QR code on a PC. No email needed. Resolves false if the person cancelled. */
+  async signInWithPasskey() {
+    const { error } = await this.sb!.auth.signInWithPasskey()
+    if (!error) { localStorage.setItem(PASSKEY_HERE, '1'); localStorage.removeItem(OFFER_PASSKEY); return true }
+    const msg = passkeyMessage(error)
+    if (msg) throw new Error(msg)
+    return false
+  }
+  /** Email a sign-in link and code. With create false it won't make a new account. */
+  async sendSignInEmail(email: string, create = false) {
+    const { error } = await this.sb!.auth.signInWithOtp({ email, options: { shouldCreateUser: create, emailRedirectTo: location.origin + location.pathname } })
+    if (error) {
+      if (/signups? not allowed|not found/i.test(error.message)) throw new Error(`There's no account for ${email}. Check the spelling, or create one.`)
+      throw error
+    }
+  }
+  /** Sign in with the 6-digit code from the sign-in email. Handy in an installed app, where the link would open in the browser instead. */
+  async verifyEmailCode(email: string, code: string) {
+    const { error } = await this.sb!.auth.verifyOtp({ email, token: code.replace(/\D/g, ''), type: 'email' })
+    if (error) throw new Error(/expired|invalid/i.test(error.message) ? "That code didn't work. It may have expired, so ask for a new one." : error.message)
+    localStorage.setItem(OFFER_PASSKEY, '1')
+  }
+
+  // ---------- passkeys ----------
+  /** Should we offer to add a passkey on this device? */
+  shouldOfferPasskey = () => PASSKEYS && !DEMO && localStorage.getItem(OFFER_PASSKEY) === '1' && localStorage.getItem(PASSKEY_HERE) !== '1'
+  dismissPasskeyOffer = () => { localStorage.removeItem(OFFER_PASSKEY); this.listeners.forEach(f => f()) }
+  /** Make a passkey on this device for the signed-in person and label it. Resolves false if they cancelled. */
+  async addPasskey() {
+    const { data, error } = await this.sb!.auth.registerPasskey()
+    if (error) {
+      const msg = passkeyMessage(error)
+      if (msg === 'This device already has a passkey for you.') localStorage.setItem(PASSKEY_HERE, '1')
+      if (msg) throw new Error(msg)
+      return false
+    }
+    localStorage.setItem(PASSKEY_HERE, '1'); localStorage.removeItem(OFFER_PASSKEY)
+    if (data?.id) await this.sb!.auth.passkey.update({ passkeyId: data.id, friendlyName: deviceName() })
+    this.listeners.forEach(f => f())
+    return true
+  }
+  async listPasskeys() {
+    const { data, error } = await this.sb!.auth.passkey.list()
+    if (error) throw error
+    return data ?? []
+  }
+  async removePasskey(passkeyId: string) {
+    const { error } = await this.sb!.auth.passkey.delete({ passkeyId })
+    if (error) throw error
+    // We can't tell which device a passkey lives on, so let this device offer again if it no longer has one.
+    localStorage.removeItem(PASSKEY_HERE)
   }
   async signUp(email: string, password: string) {
     const { data, error } = await this.sb!.auth.signUp({ email, password, options: { emailRedirectTo: location.origin } })
@@ -212,6 +295,7 @@ class Store {
   async signOut() {
     if (this.sb) await this.sb.auth.signOut()
     localStorage.removeItem(CACHE)
+    localStorage.removeItem(OFFER_PASSKEY)
     this.state = { ...empty, ready: true }
     if (!this.sb) this.state.userId = 'me'
     this.set({})

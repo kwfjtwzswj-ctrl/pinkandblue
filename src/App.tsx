@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react'
-import { DEMO, RECOVERY, listPrefs, store } from './store'
+import { DEMO, PASSKEYS, RECOVERY, deviceName, listPrefs, store } from './store'
 import { addLook, type AddLook } from './addButton'
 import type { Colour, List, Profile, Task, Who } from './types'
 import { UNDO_CHOICES, toast, undoSeconds } from './toast'
@@ -137,37 +137,157 @@ function Wordmark() {
 }
 
 // ---------- sign in ----------
+type AuthMode = 'start' | 'code' | 'password' | 'reset' | 'up'
+const titles: Record<AuthMode, string> = { start: 'Sign in', code: 'Check your email', password: 'Sign in with password', reset: 'Reset password', up: 'Create account' }
+
 function AuthScreen() {
-  const [mode, setMode] = useState<'in' | 'up' | 'reset'>('in')
+  const [mode, setMode] = useState<AuthMode>('start')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [code, setCode] = useState('')
+  const [creating, setCreating] = useState(false)
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState<string | null>(null)
-  const submit = async (e: FormEvent) => {
-    e.preventDefault(); setBusy(true); setMsg(null)
-    try {
-      if (mode === 'reset') { await store.sendPasswordReset(email); setMsg(`If ${email} has an account, a reset link is on its way. Open it on this device to choose a new password.`) }
-      else if (mode === 'in') await store.signIn(email, password)
-      else if (await store.signUp(email, password)) setMsg('Check your email and tap the link to confirm, then sign in here.')
-    } catch (err) { setMsg((err as Error).message) }
+  const to = (m: AuthMode) => { setMode(m); setMsg(null) }
+  const run = async (fn: () => Promise<void>) => {
+    setBusy(true); setMsg(null)
+    try { await fn() } catch (err) { setMsg((err as Error).message) }
     setBusy(false)
   }
+  const passkey = () => run(async () => { await store.signInWithPasskey() })
+  const sendEmail = (e: FormEvent, create: boolean) => {
+    e.preventDefault()
+    run(async () => { await store.sendSignInEmail(email, create); setCreating(create); setCode(''); setMode('code') })
+  }
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    run(async () => {
+      if (mode === 'code') await store.verifyEmailCode(email, code)
+      else if (mode === 'reset') { await store.sendPasswordReset(email); setMsg(`If ${email} has an account, a reset link is on its way. Open it on this device to choose a new password.`) }
+      else if (mode === 'password') await store.signIn(email, password)
+    })
+  }
+  const emailField = <label className="field">Email<input type="email" autoComplete="email" required value={email} onChange={e => setEmail(e.target.value)} /></label>
+  const status = msg && <p className="note" role="status">{msg}</p>
   return (
     <main className="screen center">
       <Wordmark />
-      <h1>{mode === 'in' ? 'Sign in' : mode === 'up' ? 'Create account' : 'Reset password'}</h1>
-      <form className="stack" onSubmit={submit}>
-        {mode === 'reset' && <p className="note">Type your email and we'll send you a link to choose a new password.</p>}
-        <label className="field">Email<input type="email" autoComplete="email" required value={email} onChange={e => setEmail(e.target.value)} /></label>
-        {mode !== 'reset' && <label className="field">Password<input type="password" autoComplete={mode === 'in' ? 'current-password' : 'new-password'} minLength={6} required value={password} onChange={e => setPassword(e.target.value)} /></label>}
-        <button className="primary" disabled={busy}>{busy ? 'One moment…' : mode === 'in' ? 'Sign in' : mode === 'up' ? 'Create account' : 'Email me a reset link'}</button>
-        {msg && <p className="note" role="status">{msg}</p>}
-        {mode === 'in' && <button type="button" className="link-btn" onClick={() => { setMode('reset'); setMsg(null) }}>Forgot your password?</button>}
-        <button type="button" className="link-btn" onClick={() => { setMode(mode === 'in' ? 'up' : 'in'); setMsg(null) }}>
-          {mode === 'in' ? 'New here? Create an account' : 'Back to sign in'}
-        </button>
-      </form>
+      <h1>{titles[mode]}</h1>
+      {mode === 'start' && (
+        <div className="stack">
+          {PASSKEYS && <>
+            <button type="button" className="primary passkey-btn" disabled={busy} onClick={passkey}>
+              <Icon d={I.key} size={20} />{busy ? 'One moment…' : 'Sign in with a passkey'}
+            </button>
+            <p className="note">Use Face ID, Touch ID or your fingerprint. On a PC, pick "phone or tablet" and scan the QR code with your phone.</p>
+            {status}
+            <p className="or"><span>or</span></p>
+          </>}
+          <form className="stack" onSubmit={e => sendEmail(e, false)}>
+            {emailField}
+            <button className={PASSKEYS ? 'secondary' : 'primary'} disabled={busy}>Email me a sign-in code</button>
+          </form>
+          {!PASSKEYS && status}
+          <button type="button" className="link-btn" onClick={() => to('password')}>Use my password instead</button>
+          <button type="button" className="link-btn" onClick={() => to('up')}>New here? Create an account</button>
+        </div>
+      )}
+      {mode === 'up' && (
+        <form className="stack" onSubmit={e => sendEmail(e, true)}>
+          <p className="note">No password needed. We'll email you a code, and then you can add a passkey.</p>
+          {emailField}
+          <button className="primary" disabled={busy}>{busy ? 'One moment…' : 'Email me a code'}</button>
+          {status}
+          <button type="button" className="link-btn" onClick={() => to('start')}>Back to sign in</button>
+        </form>
+      )}
+      {mode === 'code' && (
+        <form className="stack" onSubmit={submit}>
+          <p className="note">We sent an email to {email}. Type the code from it here, or tap the link in it{creating ? '' : ' on this device'}.</p>
+          <label className="field">Code<input inputMode="numeric" autoComplete="one-time-code" pattern="[0-9 ]{6,10}" required autoFocus value={code} onChange={e => setCode(e.target.value)} /></label>
+          <button className="primary" disabled={busy}>{busy ? 'One moment…' : 'Sign in'}</button>
+          {status}
+          <button type="button" className="link-btn" disabled={busy} onClick={e => sendEmail(e, creating)}>Send a new code</button>
+          <button type="button" className="link-btn" onClick={() => to('start')}>Back</button>
+        </form>
+      )}
+      {(mode === 'password' || mode === 'reset') && (
+        <form className="stack" onSubmit={submit}>
+          {mode === 'reset' && <p className="note">Type your email and we'll send you a link to choose a new password.</p>}
+          {emailField}
+          {mode === 'password' && <label className="field">Password<input type="password" autoComplete="current-password" minLength={6} required value={password} onChange={e => setPassword(e.target.value)} /></label>}
+          <button className="primary" disabled={busy}>{busy ? 'One moment…' : mode === 'password' ? 'Sign in' : 'Email me a reset link'}</button>
+          {status}
+          {mode === 'password' && <button type="button" className="link-btn" onClick={() => to('reset')}>Forgot your password?</button>}
+          <button type="button" className="link-btn" onClick={() => to('start')}>Back</button>
+        </form>
+      )}
     </main>
+  )
+}
+
+// ---------- passkeys ----------
+/** Shown once after signing in with an email code, link or password: offers to add a passkey on this device. */
+function PasskeyOffer() {
+  useStore()
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState<string | null>(null)
+  if (!store.shouldOfferPasskey()) return null
+  const add = async () => {
+    setBusy(true); setMsg(null)
+    try { if (await store.addPasskey()) toast.show('Passkey added. Next time, just use your face or finger.') }
+    catch (err) { setMsg((err as Error).message) }
+    setBusy(false)
+  }
+  return (
+    <Sheet title="Skip the password next time" onClose={store.dismissPasskeyOffer}>
+      <p className="note">Add a passkey to this {deviceName() === 'This device' ? 'device' : deviceName()} and sign in with {/iPhone|iPad|Mac/.test(deviceName()) ? 'Face ID or Touch ID' : 'your face, fingerprint or PIN'}. Nothing to remember.</p>
+      {msg && <p className="note error" role="status">{msg}</p>}
+      <button className="primary" disabled={busy} onClick={add}><Icon d={I.key} size={20} />{busy ? 'One moment…' : 'Add a passkey'}</button>
+      <button className="link-btn" onClick={store.dismissPasskeyOffer}>Not now</button>
+    </Sheet>
+  )
+}
+
+/** Settings section: the passkeys on this account, add one here, remove old ones. */
+function PasskeySettings() {
+  const [keys, setKeys] = useState<{ id: string; friendly_name?: string; created_at: string; last_used_at?: string }[] | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState<string | null>(null)
+  const load = () => store.listPasskeys().then(setKeys, err => setMsg((err as Error).message))
+  useEffect(() => { load() }, [])
+  const add = async () => {
+    setBusy(true); setMsg(null)
+    try { if (await store.addPasskey()) { toast.show('Passkey added'); await load() } }
+    catch (err) { setMsg((err as Error).message) }
+    setBusy(false)
+  }
+  const remove = async (id: string, name: string) => {
+    if (!window.confirm(`Remove the passkey for ${name}? You can add it again any time.`)) return
+    try { await store.removePasskey(id); await load() } catch (err) { setMsg((err as Error).message) }
+  }
+  const when = (d?: string) => d ? new Date(d).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : 'never'
+  return (
+    <section className="stack add-look">
+      <h2>Passkeys</h2>
+      <p className="note">Sign in with Face ID, Touch ID or a fingerprint instead of a password. On a PC, scan the QR code with your phone. iPhone and iPad share passkeys through iCloud Keychain.</p>
+      {keys && keys.length > 0 && (
+        <ul className="passkey-list">
+          {keys.map(k => (
+            <li key={k.id}>
+              <Icon d={I.key} size={18} />
+              <span className="grow">{k.friendly_name || 'Passkey'}<span className="meta">Added {when(k.created_at)} · last used {when(k.last_used_at)}</span></span>
+              <button className="icon-btn" aria-label={`Remove passkey for ${k.friendly_name || 'this device'}`} onClick={() => remove(k.id, k.friendly_name || 'this device')}><Icon d={I.close} size={18} /></button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {keys && keys.length === 0 && <p className="note">No passkeys yet.</p>}
+      {PASSKEYS
+        ? <button type="button" className="text-btn" disabled={busy} onClick={add}><Icon d={I.plus} size={18} />{busy ? 'One moment…' : `Add a passkey on this ${deviceName() === 'This device' ? 'device' : deviceName()}`}</button>
+        : <p className="note">This browser can't make passkeys.</p>}
+      {msg && <p className="note error" role="status">{msg}</p>}
+    </section>
   )
 }
 
@@ -732,6 +852,7 @@ function SettingsScreen() {
       <TextSizePicker />
       <AddButtonPicker mine={me?.colour} />
       <UndoPicker />
+      {!DEMO && <PasskeySettings />}
       {!DEMO && (
         <section className="stack add-look">
           <h2>Password</h2>
@@ -1416,5 +1537,6 @@ export default function App() {
   else if (hash === '#/settings') body = <SettingsScreen />
   else if (hash === '#/list-settings') body = <ListSettingsScreen />
   else body = <ListsScreen />
-  return <>{body}<StatusBar /><Toaster /></>
+  const offer = s.userId && me && !recovering && !DEMO ? <PasskeyOffer /> : null
+  return <>{body}{offer}<StatusBar /><Toaster /></>
 }
