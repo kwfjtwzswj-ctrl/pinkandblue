@@ -5,9 +5,10 @@ import './index.css'
 import App from './App'
 import { watchBadgeClearance } from './badgeClearance'
 import { applyTheme, loadTheme } from './theme'
+import { store } from './store'
 import { textSize } from './textSize'
 
-applyTheme(loadTheme())
+applyTheme(loadTheme(store.me()?.colour))
 textSize.apply()
 
 registerSW({ immediate: true })

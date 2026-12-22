@@ -1,6 +1,8 @@
 :root {
-  --pink: #C2255C; --blue: #1E5BD8;
-  /* The theme sets --bg and --ink (see theme.ts); the greys are mixed from them so any pair of colours works. */
+  --pink: #C2255C; --blue: #1E5BD8; --red: #B42318; --late: #E03131;
+  --on-pink: #fff; --on-blue: #fff; --on-red: #fff; --on-late: #fff;
+  /* The theme sets --bg and --ink (see theme.ts); the greys are mixed from them so any pair of colours works.
+     theme.ts also picks shades of pink, blue and red that can be read on the background, and a colour to go on top of each. */
   --bg: #FFFFFF; --ink: #18181B;
   /* Set from the "Text size" choice in the You sheet (see textSize.ts). */
   --text-scale: 1;
@@ -40,9 +42,9 @@ ul { list-style: none; margin: 0; padding: 0; }
 
 .avatar {
   display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; flex: none;
-  font-weight: 700; color: #fff; background: var(--faint); border: 2px solid var(--bg);
+  font-weight: 700; color: var(--bg); background: var(--faint); border: 2px solid var(--bg);
 }
-.avatar.pink { background: var(--pink); } .avatar.blue { background: var(--blue); }
+.avatar.pink { background: var(--pink); color: var(--on-pink); } .avatar.blue { background: var(--blue); color: var(--on-blue); }
 .avatar.add { width: 30px; height: 30px; background: var(--bg); color: var(--muted); border: 1.5px dashed var(--faint); margin-left: 4px; }
 .avatars, .avatars-btn { display: flex; align-items: center; }
 .avatars .avatar + .avatar, .avatars-btn .avatar + .avatar:not(.add) { margin-left: -8px; }
@@ -56,12 +58,12 @@ ul { list-style: none; margin: 0; padding: 0; }
 .job-tiles { display: flex; gap: 10px; margin-bottom: 12px; }
 .job-tile {
   flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: 64px; padding: 10px 12px 10px 14px;
-  border: 1.5px solid #E4E4E7; border-radius: 14px; color: var(--ink); text-decoration: none;
+  border: 1.5px solid var(--border); border-radius: 14px; color: var(--ink); text-decoration: none;
 }
-.job-tile.pink { border-color: color-mix(in srgb, var(--pink) 35%, #fff); }
-.job-tile.blue { border-color: color-mix(in srgb, var(--blue) 35%, #fff); }
+.job-tile.pink { border-color: color-mix(in srgb, var(--pink) 35%, var(--bg)); }
+.job-tile.blue { border-color: color-mix(in srgb, var(--blue) 35%, var(--bg)); }
 .job-tiles { flex-wrap: wrap; }
-.job-tile.overdue { flex-basis: 100%; min-height: 56px; border-color: color-mix(in srgb, #E03131 35%, #fff); }
+.job-tile.overdue { flex-basis: 100%; min-height: 56px; border-color: color-mix(in srgb, var(--late) 35%, var(--bg)); }
 .job-tile > svg { color: var(--faint); flex: none; }
 .job-tile-name { display: block; font-size: calc(15px * var(--text-scale)); font-weight: 600; }
 .job-tile .meta { margin-top: 2px; }
@@ -70,11 +72,11 @@ ul { list-style: none; margin: 0; padding: 0; }
 .jobs-screen .tasks { padding-bottom: calc(env(safe-area-inset-bottom) + 24px); }
 .row-btns { display: flex; flex-wrap: wrap; gap: 4px 20px; margin-top: 12px; }
 
-.text-btn { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; font-size: calc(15px * var(--text-scale)); font-weight: 600; color: var(--pink); align-self: flex-start; }
-.text-btn.muted { color: var(--ink2); } .text-btn.danger { color: #B42318; }
+.text-btn { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; font-size: calc(15px * var(--text-scale)); font-weight: 600; color: var(--ink); align-self: flex-start; }
+.text-btn.muted { color: var(--ink2); } .text-btn.danger { color: var(--red); }
 .link-btn { min-height: 44px; font-size: calc(14px * var(--text-scale)); color: var(--ink2); text-decoration: underline; }
 .note { font-size: calc(14px * var(--text-scale)); line-height: 1.45; color: var(--muted); margin: 8px 0; }
-.note.error { color: #B42318; }
+.note.error { color: var(--red); }
 
 .stack { display: flex; flex-direction: column; gap: 12px; }
 .field { display: flex; flex-direction: column; gap: 6px; font-size: calc(13px * var(--text-scale)); font-weight: 600; color: var(--ink2); }
@@ -87,7 +89,7 @@ ul { list-style: none; margin: 0; padding: 0; }
   display: flex; align-items: center; justify-content: center; gap: 8px; height: 48px; border-radius: 12px;
   background: var(--ink); color: var(--bg); font-size: calc(16px * var(--text-scale)); font-weight: 600; padding: 0 18px;
 }
-.primary.blue { background: var(--blue); color: #fff; } .primary.danger { background: #B42318; color: #fff; }
+.primary.blue { background: var(--blue); color: var(--on-blue); } .primary.danger { background: var(--red); color: var(--on-red); }
 .primary.small { height: 48px; flex: none; }
 .inline-add { display: flex; gap: 8px; margin-top: 12px; }
 
@@ -105,10 +107,10 @@ legend { font-size: calc(13px * var(--text-scale)); font-weight: 600; color: var
 .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--faint); flex: none; }
 .pink > .dot { background: var(--pink); } .blue > .dot { background: var(--blue); }
 .none > .dot { background: var(--bg); border: 2px solid var(--faint); }
-.on.pink { background: var(--pink); border-color: var(--pink); color: #fff; }
-.on.blue { background: var(--blue); border-color: var(--blue); color: #fff; }
-.overdue > .dot { background: #E03131; }
-.on.overdue { background: #E03131; border-color: #E03131; color: #fff; }
+.on.pink { background: var(--pink); border-color: var(--pink); color: var(--on-pink); }
+.on.blue { background: var(--blue); border-color: var(--blue); color: var(--on-blue); }
+.overdue > .dot { background: var(--late); }
+.on.overdue { background: var(--late); border-color: var(--late); color: var(--on-late); }
 .on.all, .on.none { background: var(--ink); border-color: var(--ink); color: var(--bg); }
 .on > .dot { background: currentColor; border: none; }
 
@@ -118,21 +120,21 @@ legend { font-size: calc(13px * var(--text-scale)); font-weight: 600; color: var
 .task { display: flex; align-items: center; min-height: 52px; border-bottom: 1px solid var(--line); }
 .check-btn, .who-btn { width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; flex: none; }
 .check-btn { margin-left: -10px; }
-.check { width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--faint); display: flex; align-items: center; justify-content: center; color: #fff; }
+.check { width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--faint); display: flex; align-items: center; justify-content: center; color: var(--bg); }
 .check.pink { border-color: var(--pink); } .check.blue { border-color: var(--blue); }
 .done .check { background: var(--muted); border-color: var(--muted); }
-.done .check.pink { background: var(--pink); border-color: var(--pink); } .done .check.blue { background: var(--blue); border-color: var(--blue); }
+.done .check.pink { color: var(--on-pink); background: var(--pink); border-color: var(--pink); } .done .check.blue { color: var(--on-blue); background: var(--blue); border-color: var(--blue); }
 .task-text { flex: 1; min-width: 0; text-align: left; font-size: calc(16px * var(--text-scale)); padding: 12px 4px; overflow-wrap: anywhere; line-height: 1.35; }
 .done .task-text { color: var(--muted); text-decoration: line-through; }
 .due { font-size: calc(12px * var(--text-scale)); font-weight: 600; color: var(--ink2); padding: 3px 8px; border-radius: 6px; background: var(--soft); flex: none; }
 .due.late { color: var(--pink); }
 /* Overdue (due before today, not done): a red border that gently pulses. */
 .task.overdue {
-  --late-red: #E03131;
+  --late-red: var(--late);
   border: 2px solid var(--late-red); border-radius: 12px; margin: 6px -8px; padding: 0 8px;
   animation: overdue-pulse 1.6s ease-in-out infinite;
 }
-.due.overdue { color: #fff; background: #E03131; }
+.due.overdue { color: var(--on-late); background: var(--late); }
 @keyframes overdue-pulse {
   0%, 100% { border-color: var(--late-red); box-shadow: 0 0 0 0 color-mix(in srgb, var(--late-red) 45%, transparent); }
   50% { border-color: color-mix(in srgb, var(--late-red) 35%, var(--bg)); box-shadow: 0 0 0 5px color-mix(in srgb, var(--late-red) 0%, transparent); }
@@ -174,7 +176,7 @@ legend { font-size: calc(13px * var(--text-scale)); font-weight: 600; color: var
 .bulk-date input { flex: 1; min-width: 0; height: 44px; padding: 0 12px; border: 1.5px solid var(--border); border-radius: 12px; background: var(--bg); color: var(--ink); font-size: calc(16px * var(--text-scale)); }
 .bulk-bar .text-btn { align-self: center; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.add-bar.pink .add-btn { background: var(--pink); color: #fff; } .add-bar.blue .add-btn { background: var(--blue); color: #fff; }
+.add-bar.pink .add-btn { background: var(--pink); color: var(--on-pink); } .add-bar.blue .add-btn { background: var(--blue); color: var(--on-blue); }
 /* Hidden until the add button is tapped. It stays in the page (not display:none) so the
    input can take focus during the tap, which is what makes phones show the keyboard. */
 .add-bar:not(.open) {
@@ -192,7 +194,7 @@ legend { font-size: calc(13px * var(--text-scale)); font-weight: 600; color: var
   transition: transform .12s ease;
 }
 .fab:active { transform: scale(.94); }
-.fab.pink { background: var(--pink); color: #fff; } .fab.blue { background: var(--blue); color: #fff; }
+.fab.pink { background: var(--pink); color: var(--on-pink); } .fab.blue { background: var(--blue); color: var(--on-blue); }
 .fab.round.big { width: 64px; height: 64px; border-radius: 50%; }
 .fab.round.huge { width: 80px; height: 80px; border-radius: 50%; }
 .fab.pill.big { height: 64px; padding: 0 26px 0 20px; border-radius: 32px; font-size: calc(18px * var(--text-scale)); }
@@ -273,9 +275,9 @@ legend { font-size: calc(13px * var(--text-scale)); font-weight: 600; color: var
   .swipe:hover .row-tools, .swipe:focus-within .row-tools { opacity: 1; }
   .row-tools .icon-btn { width: 40px; min-width: 40px; color: var(--muted); border-radius: 10px; }
   .row-tools .icon-btn:hover { background: var(--soft); color: var(--ink); }
-  .icon-btn.bin:hover { color: #B42318; }
+  .icon-btn.bin:hover { color: var(--red); }
 }
-.icon-btn.bin { color: #B42318; }
+.icon-btn.bin { color: var(--red); }
 .lock-tag { display: inline-flex; vertical-align: -1px; margin-left: 6px; color: var(--muted); }
 .lock-tag.big { vertical-align: 2px; margin-left: 10px; }
 
@@ -299,7 +301,7 @@ legend { font-size: calc(13px * var(--text-scale)); font-weight: 600; color: var
 .menu-list > a > svg:first-child, .menu-list > button > svg:first-child { color: var(--ink2); flex: none; }
 .menu-list > a > svg:last-child { color: var(--faint); flex: none; }
 .menu-list .meta { font-weight: 400; margin-top: 2px; }
-.menu-list .danger, .menu-list .danger > svg:first-child { color: #B42318; }
+.menu-list .danger, .menu-list .danger > svg:first-child { color: var(--red); }
 .menu-list .note { display: flex; align-items: center; gap: 6px; }
 .count { font-size: calc(14px * var(--text-scale)); color: var(--muted); font-variant-numeric: tabular-nums; }
 
@@ -351,7 +353,7 @@ fieldset:disabled .seg-opt, fieldset:disabled input { opacity: .6; }
   display: flex; align-items: center; justify-content: center; background: var(--ink); color: var(--bg);
   box-shadow: 0 6px 20px rgba(0,0,0,.18);
 }
-.say-mic.pink { background: var(--pink); color: #fff; } .say-mic.blue { background: var(--blue); color: #fff; }
+.say-mic.pink { background: var(--pink); color: var(--on-pink); } .say-mic.blue { background: var(--blue); color: var(--on-blue); }
 .say-mic.on { animation: say-pulse 1.2s ease-in-out infinite; }
 @keyframes say-pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.08); } }
 @media (prefers-reduced-motion: reduce) { .say-mic.on { animation: none; outline: 4px solid currentColor; } }
@@ -376,3 +378,47 @@ a.text-btn { text-decoration: none; }
 .passkey-list { display: flex; flex-direction: column; }
 .passkey-list li { display: flex; align-items: center; gap: 12px; min-height: 52px; font-size: calc(15px * var(--text-scale)); font-weight: 500; }
 .passkey-list li > svg { color: var(--ink2); flex: none; }
+
+/* ---------- renaming a list from its title ---------- */
+.title-btn { font: inherit; letter-spacing: inherit; text-align: left; overflow-wrap: anywhere; }
+.title-btn svg { margin-left: 10px; color: var(--muted); vertical-align: 1px; }
+.rename { margin: 0 0 16px; }
+
+/* ---------- + Add a list, with the list settings cog beside it and the join code below ---------- */
+.list-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-top: 20px; }
+.list-actions .text-btn { flex-basis: 100%; }
+.fab.inline { position: static; box-shadow: none; }
+
+/* ---------- notes and My Day ---------- */
+.field textarea {
+  min-height: 104px; padding: 12px 14px; border: 1.5px solid var(--border); border-radius: 12px; background: var(--bg); color: var(--ink);
+  font: inherit; font-size: calc(16px * var(--text-scale)); font-weight: 400; line-height: 1.4; width: 100%; resize: vertical;
+}
+.field textarea:focus { border-color: var(--ink); outline: none; }
+fieldset:disabled textarea { opacity: .75; }
+.task-marks { display: inline-flex; gap: 6px; margin-left: 8px; vertical-align: -2px; color: var(--muted); }
+.job-tile.my-day { flex-basis: 100%; min-height: 64px; border-width: 2px; border-color: var(--ink); }
+.job-tile.my-day > svg:first-child { color: var(--ink); }
+.day-btn { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; border-radius: 12px; border: 1.5px solid var(--border); font-size: calc(16px * var(--text-scale)); font-weight: 600; }
+.day-btn.on { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.roll-row { display: flex; align-items: center; gap: 12px; min-height: 48px; margin-bottom: 8px; font-size: calc(16px * var(--text-scale)); font-weight: 600; cursor: pointer; }
+.roll-row input { width: 22px; height: 22px; margin: 0; flex: none; accent-color: var(--ink); }
+.roll-row .meta { font-weight: 400; }
+.day-head { display: flex; align-items: center; justify-content: space-between; min-height: 44px; }
+.day-head h2 { font-size: calc(15px * var(--text-scale)); }
+.top-jobs { border: 2px solid var(--ink); border-radius: 14px; padding: 0 10px; margin-bottom: 12px; }
+.top-jobs .task:last-child { border-bottom: none; }
+.top-jobs .task.overdue { margin: 6px -4px; }
+.top-btn { width: 40px; height: 44px; display: flex; align-items: center; justify-content: center; flex: none; color: var(--muted); }
+.top-btn:disabled { opacity: .3; }
+.top-num {
+  width: 24px; height: 24px; border-radius: 50%; display: flex; align-items: center; justify-content: center; flex: none;
+  font-size: 13px; font-weight: 700; border: 2px solid var(--faint);
+}
+.top-num.on { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.pick-top { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; text-align: left; border-bottom: 1px solid var(--line); }
+.pick-top:disabled { opacity: .45; }
+
+/* The floating add button can be dragged anywhere. */
+.fab:not(.inline, .preview) { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.fab.dragging { cursor: grabbing; opacity: .9; transition: none; }
