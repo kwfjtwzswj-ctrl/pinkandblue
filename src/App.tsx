@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react'
 import { DEMO, PASSKEYS, RECOVERY, deviceName, listPrefs, store } from './store'
-import { addLook, type AddLook } from './addButton'
+import { addLook, addSpot, spotAt, type AddLook, type AddSpot } from './addButton'
 import type { Colour, List, Profile, Task, Who } from './types'
 import { UNDO_CHOICES, toast, undoSeconds } from './toast'
 import { TEXT_SIZES, textSize } from './textSize'
 import { NEW_JOBS, canListen, listen, parseSpoken } from './voice'
-import { DEFAULT_THEME, PRESETS, contrast, loadCustomTheme, loadTheme, sameTheme, saveCustomTheme, saveTheme, type Theme } from './theme'
+import { TOP, currentEntries, inMyDay, noteOf, rollover } from './myDay'
+import { PRESETS, applyTheme, contrast, defaultTheme, loadCustomTheme, loadTheme, sameTheme, saveCustomTheme, saveTheme, type Theme } from './theme'
 
 // Lists deleted but still inside their undo time are left out everywhere, as if already gone.
 let lastState: ReturnType<typeof store.get> | null = null, lastView: ReturnType<typeof store.get> | null = null
@@ -45,6 +46,10 @@ const I = {
   mic: 'M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3',
   up: 'M6 15l6-6 6 6', down: 'M6 9l6 6 6-6',
   cog: 'M12.2 2h-.4a2 2 0 0 0-2 2v.2a2 2 0 0 1-1 1.7l-.4.3a2 2 0 0 1-2 0l-.2-.1a2 2 0 0 0-2.7.7l-.2.4a2 2 0 0 0 .7 2.7l.2.1a2 2 0 0 1 1 1.7v.5a2 2 0 0 1-1 1.7l-.2.1a2 2 0 0 0-.7 2.7l.2.4a2 2 0 0 0 2.7.7l.2-.1a2 2 0 0 1 2 0l.4.3a2 2 0 0 1 1 1.7v.2a2 2 0 0 0 2 2h.4a2 2 0 0 0 2-2v-.2a2 2 0 0 1 1-1.7l.4-.3a2 2 0 0 1 2 0l.2.1a2 2 0 0 0 2.7-.7l.2-.4a2 2 0 0 0-.7-2.7l-.2-.1a2 2 0 0 1-1-1.7v-.5a2 2 0 0 1 1-1.7l.2-.1a2 2 0 0 0 .7-2.7l-.2-.4a2 2 0 0 0-2.7-.7l-.2.1a2 2 0 0 1-2 0l-.4-.3a2 2 0 0 1-1-1.7V4a2 2 0 0 0-2-2zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
+  sun: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4',
+  note: 'M5 4h14v11l-5 5H5zM14 20v-5h5M8.5 9h7M8.5 12.5h4',
+  pencil: 'M4 20l1-4L16.5 4.5a2 2 0 0 1 3 3L8 19z',
+  flag: 'M6 21V4M6 5h11l-2.5 4L17 13H6',
   key: 'M15 7a3 3 0 1 1 0 .01M13 10l-9 9v2h3l1-1v-2h2v-2h2l1.5-1.5',
 }
 const Star = ({ on, size = 20 }: { on: boolean; size?: number }) => (
@@ -58,7 +63,7 @@ const isArchived = (l: List) => !!l.archived_at
 const isHidden = (s: S, id: string) => s.hidden.includes(id)
 /** Lists that appear on the main Lists screen and in the job views for this person. */
 const isActive = (s: S, l: List | undefined) => !!l && !isArchived(l) && !isHidden(s, l.id)
-/** Nobody can change a locked or archived list's tasks. */
+/** Nobody can change a locked or archived list's jobs. */
 const isReadOnly = (l: List | undefined) => !!l && (!!l.locked || isArchived(l))
 /** Lists in this person's own order; lists they haven't placed yet go at the bottom, oldest first. */
 function inOrder(s: S, lists: List[]): List[] {
@@ -365,10 +370,10 @@ function RecoveryScreen({ onDone }: { onDone: () => void }) {
 
 // ---------- theme ----------
 /** Background and text colour for this device. Changes apply straight away. */
-function ThemePicker() {
-  const [theme, setTheme] = useState<Theme>(loadTheme)
+function ThemePicker({ colour }: { colour: Colour | undefined }) {
+  const [theme, setTheme] = useState<Theme>(() => loadTheme(colour))
   const [mine, setMine] = useState<Theme | null>(loadCustomTheme)
-  const pick = (t: Theme) => { setTheme(t); saveTheme(t) }
+  const pick = (t: Theme) => { setTheme(t); saveTheme(t, colour) }
   const keep = (t: Theme | null) => { setMine(t); saveCustomTheme(t) }
   const isPreset = PRESETS.some(p => sameTheme(p.theme, theme))
   const isMine = !!mine && sameTheme(mine, theme)
@@ -410,7 +415,7 @@ function ThemePicker() {
       {!isPreset && !isMine && (
         <div className="row-btns">
           <button type="button" className="text-btn" onClick={() => keep(theme)}>{mine ? 'Replace my theme with these colours' : 'Save as my theme'}</button>
-          <button type="button" className="text-btn muted" onClick={() => pick(DEFAULT_THEME)}>Reset to Classic</button>
+          <button type="button" className="text-btn muted" onClick={() => pick(defaultTheme(colour))}>Reset to {colour === 'pink' ? 'Pink' : 'Blue'}</button>
         </div>
       )}
     </fieldset>
@@ -418,10 +423,40 @@ function ThemePicker() {
 }
 
 // The big add button on a list. `tint` is the colour it takes on that screen.
-function AddButton({ look, tint, onClick, preview, label = 'Add task' }: { look: AddLook; tint: 'pink' | 'blue' | 'ink'; onClick?: () => void; preview?: boolean; label?: string }) {
+function AddButton({ look, tint, onClick, preview, inline, label = 'Add a job' }: { look: AddLook; tint: 'pink' | 'blue' | 'ink'; onClick?: () => void; preview?: boolean; /** Sits in the page instead of floating over it. */ inline?: boolean; label?: string }) {
   const icon = look.size === 'huge' ? 34 : 28
+  const saved = useSyncExternalStore(addSpot.subscribe, addSpot.get)
+  const [drag, setDrag] = useState<AddSpot | null>(null)
+  const g = useRef<{ x: number; y: number; left: number; top: number; moved: boolean; spot: AddSpot | null } | null>(null)
+  const floats = !preview && !inline
+  const spot = floats ? drag ?? saved : null
+  const down = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.button !== 0) return
+    // Straight away, so a fast mouse can't leave the button behind.
+    e.currentTarget.setPointerCapture(e.pointerId)
+    const box = e.currentTarget.getBoundingClientRect()
+    g.current = { x: e.clientX, y: e.clientY, left: box.left, top: box.top, moved: false, spot: null }
+  }
+  const move = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const st = g.current
+    if (!st || !e.buttons) return
+    const dx = e.clientX - st.x, dy = e.clientY - st.y
+    if (!st.moved) {
+      if (Math.hypot(dx, dy) < 8) return // still a tap
+      st.moved = true
+    }
+    st.spot = spotAt(st.left + dx, st.top + dy, e.currentTarget)
+    setDrag(st.spot)
+  }
+  // From the ref, as a quick flick can end before `drag` has caught up.
+  const up = () => { if (g.current?.spot) addSpot.set(g.current.spot); setDrag(null) }
+  const cancel = () => { g.current = null; setDrag(null) }
+  // Letting go after a drag also counts as a click, which mustn't open the add box.
+  const click = () => { const dragged = g.current?.moved; g.current = null; if (!dragged) onClick?.() }
   return (
-    <button type="button" className={`fab ${look.shape} ${look.size} ${tint} ${preview ? 'preview' : ''}`} onClick={onClick}
+    <button type="button" className={`fab ${look.shape} ${look.size} ${tint} ${preview ? 'preview' : ''} ${inline ? 'inline' : ''} ${drag ? 'dragging' : ''}`}
+      style={spot ? { left: `${spot.x * 100}vw`, top: `${spot.y * 100}dvh`, right: 'auto', bottom: 'auto', translate: `${-spot.x * 100}% ${-spot.y * 100}%` } : undefined}
+      onClick={click} {...(floats ? { onPointerDown: down, onPointerMove: move, onPointerUp: up, onPointerCancel: cancel, title: 'Drag to move' } : {})}
       aria-label={look.shape === 'round' ? label : undefined} tabIndex={preview ? -1 : undefined} aria-hidden={preview || undefined}>
       <Icon d={I.plus} size={icon} width={3} />{look.shape === 'pill' && <span>{label}</span>}
     </button>
@@ -435,6 +470,7 @@ function addTint(look: AddLook, filter: Filter, mine: Colour | undefined): 'pink
 }
 
 function AddButtonPicker({ mine }: { mine: Colour | undefined }) {
+  const moved = useSyncExternalStore(addSpot.subscribe, addSpot.get) !== null
   const look = useAddLook()
   const opts = (key: keyof AddLook, legend: string, choices: [string, string][]) => (
     <fieldset className="seg">
@@ -447,10 +483,12 @@ function AddButtonPicker({ mine }: { mine: Colour | undefined }) {
   return (
     <section className="stack add-look">
       <h2>Add button</h2>
+      <p className="note">Drag the button with your thumb or mouse to put it anywhere on the screen. It stays there on this device.</p>
+      {moved && <button type="button" className="text-btn" onClick={() => addSpot.set(null)}>Put it back in the corner</button>}
       <div className="add-preview"><AddButton look={look} tint={addTint(look, 'all', mine)} preview /></div>
       {opts('shape', 'Shape', [['round', 'Round'], ['pill', 'With words']])}
       {opts('size', 'Size', [['big', 'Big'], ['huge', 'Huge']])}
-      {opts('colour', 'Colour', [['auto', 'Match filter'], ['mine', 'My colour'], ['black', 'Black']])}
+      {opts('colour', 'Colour', [['auto', 'Match filter'], ['mine', 'My colour'], ['black', 'Match text']])}
     </section>
   )
 }
@@ -537,10 +575,11 @@ function ListsScreen() {
           <button className="primary small">Create</button>
         </form>
       ) : (
-        <div className="row-btns">
-          <button className="text-btn" onClick={() => setAdding(true)}><Icon d={I.plus} size={18} />New list</button>
+        <div className="list-actions">
+          {/* Always with words, so it can't be mistaken for the round Add a job button. */}
+          <AddButton look={{ ...look, shape: 'pill' }} tint={addTint(look, 'all', store.me()?.colour)} inline onClick={() => setAdding(true)} label="Add a list" />
+          {lists.length > 0 && <a className="icon-btn" href="#/list-settings" aria-label="List settings" title="List settings"><Icon d={I.cog} size={24} width={2} /></a>}
           <button className="text-btn muted" onClick={() => setJoining(true)}><Icon d={I.link} size={18} />Join with a code</button>
-          {lists.length > 0 && <a className="text-btn muted" href="#/list-settings"><Icon d={I.grip} size={18} width={3.2} />List settings</a>}
         </div>
       )}
       {!adding && <QuickAdd lists={lists} main={main} />}
@@ -568,8 +607,17 @@ function JobTiles() {
   const s = useStore()
   const open = Object.values(s.tasks).filter(t => !t.done && isActive(s, s.lists[t.list_id]))
   const nOverdue = open.filter(isOverdue).length
+  const day = myDayJobs(s), dayLeft = day.filter(j => !j.t.done).length
   return (
     <nav className="job-tiles" aria-label="Jobs across all lists">
+      <a className="job-tile my-day" href="#/my-day">
+        <Icon d={I.sun} size={22} width={2} />
+        <span className="grow">
+          <span className="job-tile-name">My Day</span>
+          <span className="meta">{day.length === 0 ? 'Nothing added yet' : dayLeft === 0 ? 'All done' : `${dayLeft} to do`}</span>
+        </span>
+        <Icon d={I.next} size={16} />
+      </a>
       {(['pink', 'blue'] as Colour[]).map(c => {
         const n = open.filter(t => t.who === c).length
         return (
@@ -854,7 +902,7 @@ function SettingsScreen() {
           </a>
         </nav>
       </section>
-      <section className="settings-section"><ThemePicker /></section>
+      <section className="settings-section">{/* The key starts it afresh when your colour changes, as that can change the default theme. */}<ThemePicker key={me?.colour} colour={me?.colour} /></section>
       <TextSizePicker />
       <AddButtonPicker mine={me?.colour} />
       <UndoPicker />
@@ -924,7 +972,7 @@ function DeleteSheet({ list, onClose }: { list: List; onClose: () => void }) {
       ) : (
         <>
           <p className="note">
-            This permanently deletes the list and its {n} {n === 1 ? 'task' : 'tasks'}{shared ? ' for everyone on it' : ''}.
+            This permanently deletes the list and its {n} {n === 1 ? 'job' : 'jobs'}{shared ? ' for everyone on it' : ''}.
             {undoSeconds() > 0 ? ` You'll have ${undoSeconds()} seconds to undo, then it's gone for good.` : " It can't be undone."}
             {' '}To keep it but put it away, archive it instead.
           </p>
@@ -957,7 +1005,7 @@ function ShelfScreen({ kind }: { kind: 'archived' | 'hidden' }) {
       <h1>{kind === 'archived' ? 'Archived lists' : 'Hidden lists'}</h1>
       <p className="note">
         {kind === 'archived'
-          ? 'Archived lists are put away for everyone on them. Their tasks can be read but not changed, and they stay out of the All pink and All blue jobs views.'
+          ? 'Archived lists are put away for everyone on them. Their jobs can be read but not changed, and they stay out of the All pink and All blue jobs views.'
           : 'Hidden lists are hidden only from you. Anyone else on the list still sees it as normal.'}
       </p>
       <ul className="lists">
@@ -1079,7 +1127,7 @@ function ListScreen({ id }: { id: string }) {
           <button className="icon-btn" aria-label="List options" onClick={() => setMenu(true)}><Icon d={I.more} size={22} width={3} /></button>
         </span>
       </header>
-      <h1>{list.name}{list.locked && <span className="lock-tag big" title="Locked"><Icon d={I.lock} size={22} /></span>}</h1>
+      <ListTitle key={list.id} list={list} readOnly={readOnly} />
       {readOnly && (
         <div className="banner" role="status">
           <Icon d={list.locked ? I.lock : I.archive} size={18} />
@@ -1121,10 +1169,10 @@ function ListScreen({ id }: { id: string }) {
       ) : (
         <>
           <form className={`add-bar ${filter} ${adding ? 'open' : ''}`} onSubmit={add} aria-hidden={!adding}>
-            <input ref={input} aria-label="New task" placeholder={filter === 'all' ? 'Add a task' : `Add a ${filter} job`} value={draft} tabIndex={adding ? 0 : -1}
+            <input ref={input} aria-label="New job" placeholder={filter === 'all' ? 'Add a job' : `Add a ${filter} job`} value={draft} tabIndex={adding ? 0 : -1}
               onChange={e => setDraft(e.target.value)} onKeyDown={e => e.key === 'Escape' && closeAdd()}
               onBlur={() => !draft.trim() && setAdding(false)} enterKeyHint="done" />
-            <button className="add-btn" aria-label="Save task" tabIndex={adding ? 0 : -1}><Icon d={I.check} width={2.6} /></button>
+            <button className="add-btn" aria-label="Save job" tabIndex={adding ? 0 : -1}><Icon d={I.check} width={2.6} /></button>
           </form>
           {!adding && <AddButton look={look} tint={addTint(look, filter, store.me()?.colour)} onClick={openAdd} />}
         </>
@@ -1136,7 +1184,39 @@ function ListScreen({ id }: { id: string }) {
   )
 }
 
-function TaskRow({ t, onEdit, listName, selected, onSelect, readOnly }: { t: Task; onEdit: () => void; listName?: string; selected?: boolean; onSelect?: () => void; readOnly?: boolean }) {
+/** The list's name. Tap it to rename the list, unless it's locked or archived. */
+function ListTitle({ list, readOnly }: { list: List; readOnly: boolean }) {
+  const [name, setName] = useState<string | null>(null)
+  const save = () => {
+    const next = name?.trim()
+    if (!readOnly && next && next !== list.name) store.renameList(list.id, next)
+    setName(null)
+  }
+  if (readOnly) return <h1>{list.name}{list.locked && <span className="lock-tag big" title="Locked"><Icon d={I.lock} size={22} /></span>}</h1>
+  if (name === null) return <h1><button className="title-btn" title="Rename list" onClick={() => setName(list.name)}>{list.name}<Icon d={I.pencil} size={20} width={2} /><span className="sr-only">, rename</span></button></h1>
+  return (
+    <form className="inline-add rename" onSubmit={e => { e.preventDefault(); save() }}>
+      <input autoFocus aria-label="List name" maxLength={80} value={name} onChange={e => setName(e.target.value)}
+        onBlur={save} onKeyDown={e => e.key === 'Escape' && setName(null)} enterKeyHint="done" />
+      <button className="primary small">Save</button>
+    </form>
+  )
+}
+
+/** Little icons after a job's text: it has a note, it's in My Day. */
+function JobMarks({ t, hideDay }: { t: Task; hideDay?: boolean }) {
+  const s = useStore()
+  const note = !!noteOf(s, t), day = !hideDay && inMyDay(s, t.id)
+  if (!note && !day) return null
+  return (
+    <span className="task-marks">
+      {note && <span role="img" aria-label="Has notes" title="Has notes"><Icon d={I.note} size={15} width={2} /></span>}
+      {day && <span role="img" aria-label="In My Day" title="In My Day"><Icon d={I.sun} size={15} width={2} /></span>}
+    </span>
+  )
+}
+
+function TaskRow({ t, onEdit, listName, selected, onSelect, readOnly, extra }: { t: Task; /** My Day's top 3 button. */ extra?: ReactNode; onEdit: () => void; listName?: string; selected?: boolean; onSelect?: () => void; readOnly?: boolean }) {
   const due = dueInfo(t.due)
   const overdue = !t.done && !!due?.overdue
   if (onSelect) {
@@ -1145,7 +1225,7 @@ function TaskRow({ t, onEdit, listName, selected, onSelect, readOnly }: { t: Tas
         <button className="select-row" role="checkbox" aria-checked={!!selected} onClick={onSelect}>
           <span className="pick-box">{selected && <Icon d={I.check} size={13} width={3.2} />}</span>
           <span className="task-text">
-            {t.text}
+            {t.text}<JobMarks t={t} />
             {listName && <span className="task-list">{listName}</span>}
           </span>
           {due && !t.done && <span className={`due ${due.late ? 'late' : ''} ${due.overdue ? 'overdue' : ''}`}>{due.label}</span>}
@@ -1160,7 +1240,7 @@ function TaskRow({ t, onEdit, listName, selected, onSelect, readOnly }: { t: Tas
         <span className={`check ${t.who ?? 'none'}`}>{t.done && <Icon d={I.check} size={13} width={3.2} />}</span>
       </button>
       <button className="task-text" onClick={onEdit}>
-        {t.text}
+        {t.text}<JobMarks t={t} hideDay={!!extra} />
         {listName && <span className="task-list">{listName}</span>}
       </button>
       {due && !t.done && <span className={`due ${due.late ? 'late' : ''} ${due.overdue ? 'overdue' : ''}`}>{due.label}</span>}
@@ -1170,20 +1250,21 @@ function TaskRow({ t, onEdit, listName, selected, onSelect, readOnly }: { t: Tas
           <span className={`who ${t.who ?? 'none'}`} />
         </button>
       )}
+      {extra}
     </li>
   )
 }
 
-/** Bottom bar shown while selecting tasks: set colour or due date on all of them at once. */
+/** Bottom bar shown while selecting jobs: set colour or due date on all of them at once. */
 function BulkBar({ picked, allPicked, onAll }: { picked: Task[]; allPicked: boolean; onAll: () => void }) {
   const ids = picked.map(t => t.id)
   const none = ids.length === 0
   const sameWho = picked.length > 0 && picked.every(t => t.who === picked[0].who) ? picked[0].who : undefined
   const sameDue = picked.length > 0 && picked.every(t => t.due === picked[0].due) ? picked[0].due : undefined
   return (
-    <div className="bulk-bar" role="region" aria-label="Edit selected tasks">
+    <div className="bulk-bar" role="region" aria-label="Edit selected jobs">
       <div className="bulk-head">
-        <span className="bulk-count" aria-live="polite">{none ? 'Tap tasks to select them' : `${ids.length} selected`}</span>
+        <span className="bulk-count" aria-live="polite">{none ? 'Tap jobs to select them' : `${ids.length} selected`}</span>
         <button className="link-btn" onClick={onAll}>{allPicked ? 'Select none' : 'Select all'}</button>
       </div>
       <fieldset className="seg" disabled={none}>
@@ -1198,11 +1279,14 @@ function BulkBar({ picked, allPicked, onAll }: { picked: Task[]; allPicked: bool
       <span className="date-row">
         <label className="bulk-date">
           <span>Due</span>
-          <input type="date" disabled={none} aria-label="Due date for selected tasks" value={sameDue ?? ''}
+          <input type="date" disabled={none} aria-label="Due date for selected jobs" value={sameDue ?? ''}
             onChange={e => { if (e.target.value) store.updateTasks(ids, { due: e.target.value }) }} />
         </label>
         <button type="button" className="text-btn muted" disabled={none || picked.every(t => !t.due)} onClick={() => store.updateTasks(ids, { due: null })}>Clear date</button>
       </span>
+      <button type="button" className="text-btn" disabled={none} onClick={() => { store.addToMyDay(ids); toast.show(`Added ${ids.length} ${ids.length === 1 ? 'job' : 'jobs'} to My Day`) }}>
+        <Icon d={I.sun} size={18} width={2} />Add to My Day
+      </button>
     </div>
   )
 }
@@ -1263,16 +1347,121 @@ function JobsScreen({ colour, overdue }: { colour: Filter; overdue: boolean }) {
   )
 }
 
+// ---------- My Day ----------
+/** The jobs in this person's My Day that they can still see, with their place in the top 3. */
+function myDayJobs(s: S): { t: Task; top: number | null }[] {
+  return currentEntries(s).flatMap(e => {
+    const t = s.tasks[e.task_id]
+    return t && isActive(s, s.lists[t.list_id]) ? [{ t, top: e.top }] : []
+  })
+}
+
+function MyDayScreen() {
+  const s = useStore()
+  const [showDone, setShowDone] = useState(false)
+  const [editing, setEditing] = useState<Task | null>(null)
+  const [picking, setPicking] = useState(false)
+  const jobs = myDayJobs(s)
+  const top = jobs.filter(j => j.top !== null).sort((a, b) => a.top! - b.top!).map(j => j.t)
+  const rest = jobs.filter(j => j.top === null).map(j => j.t)
+  const open = rest.filter(t => !t.done).sort(sortOpen)
+  const done = rest.filter(t => t.done).sort((a, b) => (b.done_at ?? '').localeCompare(a.done_at ?? ''))
+  // Every top job is ticked and there's more to do: time to pick the next ones.
+  const finished = top.length > 0 && top.every(t => t.done) && open.length > 0
+  const full = top.length >= TOP
+  const setTop = (ts: Task[]) => store.setTop(ts.map(t => t.id))
+  const row = (t: Task) => {
+    const place = top.indexOf(t)
+    const extra = place >= 0
+      ? <button className="top-btn" aria-label={`Number ${place + 1} in your top ${TOP}. Tap to take it out`} title={`Take out of top ${TOP}`} onClick={() => setTop(top.filter(x => x !== t))}><span className="top-num on">{place + 1}</span></button>
+      : t.done ? <span /> : <button className="top-btn" disabled={full} aria-label={`Put "${t.text}" in your top ${TOP}`} title={full ? `Your top ${TOP} is full` : `Put in top ${TOP}`} onClick={() => setTop([...top, t])}><Icon d={I.flag} size={20} width={2} /></button>
+    return <TaskRow key={t.id} t={t} listName={s.lists[t.list_id]?.name} readOnly={isReadOnly(s.lists[t.list_id])} onEdit={() => setEditing(t)} extra={extra} />
+  }
+  return (
+    <main className="screen list-screen jobs-screen">
+      <header className="top">
+        <button className="back" onClick={() => go('#/')}><Icon d={I.back} size={22} />Job Lists</button>
+      </header>
+      <h1>My Day</h1>
+      <label className="roll-row">
+        <input type="checkbox" checked={rollover(s)} onChange={e => store.setRollover(e.target.checked)} />
+        <span>Roll over to the next day<span className="meta">{rollover(s) ? 'My Day stays as it is until you untick this' : 'My Day clears at 1am. Jobs stay on their own lists'}</span></span>
+      </label>
+      <div className="tasks">
+        {top.length > 0 && <>
+          <div className="day-head"><h2>Top {TOP}</h2></div>
+          <ul className="top-jobs">{top.map(row)}</ul>
+        </>}
+        {top.length === 0 && open.length > 0 && (
+          <button className="text-btn" onClick={() => setPicking(true)}><Icon d={I.flag} size={18} width={2} />Pick your top {TOP}</button>
+        )}
+        <ul>{open.map(row)}</ul>
+        {jobs.length === 0 && <p className="note">{s.ready ? 'Nothing in My Day yet. Open any job and tap Add to My Day.' : 'Loading…'}</p>}
+        {jobs.length > 0 && jobs.every(j => j.t.done) && <p className="note">All done for today.</p>}
+        {done.length > 0 && (
+          <button className="text-btn muted" aria-expanded={showDone} onClick={() => setShowDone(!showDone)}>
+            {showDone ? 'Hide completed' : 'Show completed'} ({done.length})
+          </button>
+        )}
+        {showDone && <ul>{done.map(row)}</ul>}
+      </div>
+      {(finished || picking) && !editing && (
+        <TopPicker jobs={open} again={finished} onPick={ts => { setTop(ts); setPicking(false) }}
+          onClose={() => { if (finished) setTop([]); setPicking(false) }} />
+      )}
+      {editing && <TaskSheet t={s.tasks[editing.id] ?? editing} readOnly={isReadOnly(s.lists[editing.list_id])} onClose={() => setEditing(null)} />}
+    </main>
+  )
+}
+
+/** Tap up to three jobs, in order. Opens by itself once the last top 3 are all ticked. */
+function TopPicker({ jobs, again, onPick, onClose }: { jobs: Task[]; again: boolean; onPick: (ts: Task[]) => void; onClose: () => void }) {
+  const s = useStore()
+  const [ids, setIds] = useState<string[]>([])
+  const picked = ids.flatMap(id => jobs.find(t => t.id === id) ?? [])
+  const most = Math.min(TOP, jobs.length)
+  return (
+    <Sheet title={again ? `Top jobs done! Pick ${most} more` : `Pick your top ${most}`} onClose={onClose}>
+      <p className="note">Tap the jobs that matter most, in order.</p>
+      <div>
+        {jobs.map(t => {
+          const i = picked.indexOf(t)
+          return (
+            <button key={t.id} className="pick-top" aria-pressed={i >= 0} disabled={i < 0 && picked.length >= TOP}
+              onClick={() => setIds(i >= 0 ? ids.filter(id => id !== t.id) : [...picked.map(p => p.id), t.id])}>
+              <span className={`top-num ${i >= 0 ? 'on' : ''}`}>{i >= 0 ? i + 1 : ''}</span>
+              <span className="grow">{t.text}<span className="task-list">{s.lists[t.list_id]?.name}</span></span>
+              <span className={`who ${t.who ?? 'none'}`} />
+            </button>
+          )
+        })}
+      </div>
+      <button className="primary" disabled={picked.length === 0} onClick={() => onPick(picked)}>Set my top {picked.length || most}</button>
+      <button className="link-btn" onClick={onClose}>Not now</button>
+    </Sheet>
+  )
+}
+
 function TaskSheet({ t, onClose, readOnly }: { t: Task; onClose: () => void; readOnly?: boolean }) {
+  const s = useStore()
   const [text, setText] = useState(t.text)
   const save = () => { if (!readOnly && text.trim() && text.trim() !== t.text) store.updateTask(t.id, { text: text.trim() }) }
-  const close = () => { save(); onClose() }
+  // Compared with what was last saved here, so just looking at a job never overwrites someone else's newer note.
+  const [notes, setNotes] = useState(() => noteOf(s, t))
+  const savedNotes = useRef(notes)
+  const saveNotes = () => {
+    if (readOnly || notes.trim() === savedNotes.current.trim()) return
+    savedNotes.current = notes
+    store.setNotes(t.id, notes.trim())
+  }
+  const day = inMyDay(s, t.id)
+  const close = () => { save(); saveNotes(); onClose() }
   return (
-    <Sheet title="Task" onClose={close}>
+    <Sheet title="Job" onClose={close}>
       <form className="stack" onSubmit={e => { e.preventDefault(); close() }}>
-        {readOnly && <p className="note">This list is locked or archived, so this task can't be changed.</p>}
+        {readOnly && <p className="note">This list is locked or archived, so this job can't be changed.</p>}
         <fieldset className="stack" disabled={readOnly}>
-        <label className="field">Task<input value={text} maxLength={500} onChange={e => setText(e.target.value)} /></label>
+        <label className="field">Job<input value={text} maxLength={500} onChange={e => setText(e.target.value)} /></label>
         <fieldset className="seg">
           <legend>Whose job</legend>
           {([null, 'pink', 'blue'] as Who[]).map(w => (
@@ -1288,9 +1477,14 @@ function TaskSheet({ t, onClose, readOnly }: { t: Task; onClose: () => void; rea
             {t.due && <button type="button" className="text-btn muted" onClick={() => store.updateTask(t.id, { due: null })}>Clear</button>}
           </span>
         </label>
+        <label className="field">Notes<textarea value={notes} maxLength={5000} placeholder="Anything worth remembering" onChange={e => setNotes(e.target.value)} onBlur={saveNotes} /></label>
         </fieldset>
+        {/* My Day is personal, so this works on locked lists too. */}
+        <button type="button" className={`day-btn ${day ? 'on' : ''}`} aria-pressed={day} onClick={() => (day ? store.removeFromMyDay(t.id) : store.addToMyDay([t.id]))}>
+          <Icon d={I.sun} size={20} width={2} />{day ? 'In My Day. Tap to remove' : 'Add to My Day'}
+        </button>
         <button className="primary">Done</button>
-        {!readOnly && <button type="button" className="text-btn danger" onClick={() => { store.deleteTask(t.id); onClose() }}>Delete task</button>}
+        {!readOnly && <button type="button" className="text-btn danger" onClick={() => { store.deleteTask(t.id); onClose() }}>Delete job</button>}
       </form>
     </Sheet>
   )
@@ -1376,7 +1570,7 @@ function ListMenu({ list, isOwner, onClose }: { list: List; isOwner: boolean; on
           else { archive(list); go('#/') }
         })}>
           <Icon d={I.archive} />
-          <span className="grow">{archived ? 'Unarchive list' : 'Archive list'}<span className="meta">{archived ? 'Put it back for everyone' : 'Put it away for everyone. Tasks are kept'}</span></span>
+          <span className="grow">{archived ? 'Unarchive list' : 'Archive list'}<span className="meta">{archived ? 'Put it back for everyone' : 'Put it away for everyone. Jobs are kept'}</span></span>
         </button>
         <button onClick={done(() => {
           if (hidden) { store.hideList(list.id, false); toast.show(`"${list.name}" is back on your lists`, () => store.hideList(list.id, true)) }
@@ -1387,7 +1581,7 @@ function ListMenu({ list, isOwner, onClose }: { list: List; isOwner: boolean; on
         </button>
         {isOwner ? (
           <button className="danger" onClick={() => setConfirm('delete')}>
-            <Icon d={I.bin} /><span className="grow">Delete list…<span className="meta">Removes it and its tasks for good</span></span>
+            <Icon d={I.bin} /><span className="grow">Delete list…<span className="meta">Removes it and its jobs for good</span></span>
           </button>
         ) : (
           <button className="danger" onClick={() => setConfirm('leave')}>
@@ -1522,6 +1716,8 @@ export default function App() {
   const sayText = say?.[1] ? new URLSearchParams(say[1]).get('text') : null
   const shelf = hash.match(/^#\/(archived|hidden)$/)?.[1] as 'archived' | 'hidden' | undefined
   const me = store.me()
+  const colour = me?.colour
+  useEffect(() => applyTheme(loadTheme(colour)), [colour])
   const [recovering, setRecovering] = useState(RECOVERY)
   let body: ReactNode
   if (!s.ready && !s.userId) body = <main className="screen center"><Wordmark /></main>
@@ -1540,6 +1736,7 @@ export default function App() {
   else if (listId) body = <ListScreen id={listId} />
   else if (jobs) body = <JobsScreen colour={jobs} overdue={!!jobsRoute?.[2]} />
   else if (shelf) body = <ShelfScreen kind={shelf} />
+  else if (hash === '#/my-day') body = <MyDayScreen />
   else if (hash === '#/settings') body = <SettingsScreen />
   else if (hash === '#/list-settings') body = <ListSettingsScreen />
   else body = <ListsScreen />

@@ -1,6 +1,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { undoSeconds } from './toast'
-import type { Colour, List, ListPrefs, Member, Op, Profile, State, Task, Who } from './types'
+import { TOP, currentEntries, inMyDay, myDayDate } from './myDay'
+import type { Colour, List, ListPrefs, Member, MyDayEntry, Op, Profile, State, Task, Who } from './types'
 
 const URL = import.meta.env.VITE_SUPABASE_URL as string | undefined
 const KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
@@ -41,6 +42,7 @@ function passkeyMessage(err: { name?: string; code?: string; message?: string })
 
 const empty: State = {
   ready: false, userId: null, email: null, profiles: {}, lists: {}, members: [], tasks: {}, hidden: [], pendingDeletes: {}, localPrefs: { order: [], main: null },
+  myDay: [], myDayOnServer: false, notesOnServer: false, localNotes: {}, localRollover: false,
   outbox: [], online: typeof navigator === 'undefined' ? true : navigator.onLine, error: null,
 }
 
@@ -59,6 +61,11 @@ function now() { return new Date().toISOString() }
 
 /** Apply one change to a state snapshot. Used for optimistic updates and to replay unsent changes after a refresh. */
 function apply(s: State, op: Op): State {
+  if (op.table === 'my_day') {
+    if (op.kind === 'upsert') return { ...s, myDay: [...s.myDay.filter(e => e.task_id !== op.row.task_id), op.row] }
+    if (op.kind === 'delete') return { ...s, myDay: s.myDay.filter(e => !(e.task_id === op.match.task_id && (!op.match.day || e.day === op.match.day))) }
+    return s
+  }
   const key = op.table === 'tasks' ? 'tasks' : op.table === 'lists' ? 'lists' : op.table === 'profiles' ? 'profiles' : null
   if (op.table === 'hidden_lists') {
     const id = op.kind === 'insert' ? op.row.list_id as string : op.kind === 'delete' ? op.match.list_id : null
@@ -96,6 +103,7 @@ class Store {
   private listeners = new Set<() => void>()
   private sb: SupabaseClient | null = DEMO ? null : createClient(URL!, KEY!)
   private flushing = false
+  private day = myDayDate()
   private refreshTimer: ReturnType<typeof setTimeout> | null = null
 
   constructor() {
@@ -106,8 +114,8 @@ class Store {
     this.state.online = navigator.onLine
     window.addEventListener('online', () => { this.set({ online: true }); this.flush(); this.refresh() })
     window.addEventListener('offline', () => this.set({ online: false }))
-    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { this.flush(); this.refresh() } })
-    setInterval(() => { this.commitDeletes(); this.flush() }, 15000)
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { this.checkDay(); this.flush(); this.refresh() } })
+    setInterval(() => { this.checkDay(); this.commitDeletes(); this.flush() }, 15000)
     setTimeout(() => this.commitDeletes(), 0)
     this.init()
   }
@@ -127,6 +135,7 @@ class Store {
       // Demo mode: everything stays on this device.
       if (!this.state.userId) this.set({ userId: 'me', email: 'demo@local' })
       this.set({ ready: true })
+      this.clearOldDays()
       return
     }
     const { data } = await this.sb.auth.getSession()
@@ -153,26 +162,33 @@ class Store {
   async refresh() {
     const sb = this.sb
     if (!sb || !this.state.userId) return
-    const [p, l, m, t, h] = await Promise.all([
+    const [p, l, m, t, h, d] = await Promise.all([
       // '*' so the app keeps working before list-order.sql has been run.
       sb.from('profiles').select('*'),
       // '*' so the app keeps working before archive-hide-lock.sql has been run.
       sb.from('lists').select('*'),
       sb.from('list_members').select('list_id,user_id'),
-      sb.from('tasks').select('id,list_id,text,who,due,done,done_at,created_by,created_at'),
+      // '*' so the app keeps working before notes-my-day.sql has been run.
+      sb.from('tasks').select('*'),
       sb.from('hidden_lists').select('list_id'),
+      sb.from('my_day').select('user_id,task_id,day,top'),
     ])
     const err = p.error || l.error || m.error || t.error
     if (err) { if (navigator.onLine) this.set({ error: err.message }); return }
+    const tasks = t.data as Task[]
     let s: State = {
       ...this.state,
       error: null,
       profiles: Object.fromEntries((p.data as Profile[]).map(x => [x.id, x])),
       lists: Object.fromEntries((l.data as List[]).map(x => [x.id, x])),
       members: m.data as Member[],
-      tasks: Object.fromEntries((t.data as Task[]).map(x => [x.id, x])),
+      tasks: Object.fromEntries(tasks.map(x => [x.id, x])),
       // Missing table (migration not run yet) just means nothing is hidden.
       hidden: h.error ? [] : (h.data as { list_id: string }[]).map(x => x.list_id),
+      // Missing table (migration not run yet), or a one-off failure: keep what this device has.
+      myDay: d.error || !this.state.myDayOnServer ? this.state.myDay : d.data as MyDayEntry[],
+      // With no jobs at all we can't tell, so leave it as it was.
+      notesOnServer: tasks.length ? 'notes' in tasks[0] : this.state.notesOnServer,
     }
     for (const op of this.state.outbox) s = apply(s, op)
     this.state = s
@@ -183,6 +199,33 @@ class Store {
       this.saveListPrefs({ order: local.order, main: local.main })
       this.set({ localPrefs: { order: [], main: null } })
     }
+    this.moveNotesToServer()
+    if (!d.error) {
+      if (!this.state.myDayOnServer) this.moveMyDayToServer(d.data as MyDayEntry[])
+      this.clearOldDays()
+    }
+  }
+
+  /** Notes written on this device before notes-my-day.sql was run: move them into the database once. */
+  private moveNotesToServer() {
+    const { notesOnServer, localNotes, tasks, lists } = this.state
+    if (!notesOnServer) return
+    // Locked or archived lists refuse changes, so their notes wait here until they're opened up again.
+    const ids = Object.keys(localNotes).filter(id => tasks[id] && !lists[tasks[id].list_id]?.locked && !lists[tasks[id].list_id]?.archived_at)
+    if (!ids.length) return
+    const rest = { ...localNotes }
+    for (const id of ids) delete rest[id]
+    this.push(...ids.map(id => ({ kind: 'update' as const, table: 'tasks' as const, id, patch: { notes: localNotes[id] || null } })))
+    this.set({ localNotes: rest })
+  }
+  /** The my_day table has just appeared: send this device's My Day to it, and add what other devices put there. */
+  private moveMyDayToServer(there: MyDayEntry[]) {
+    const here = this.state.myDay
+    const roll = this.state.localRollover
+    this.set({ myDayOnServer: true, myDay: [...there.filter(e => !here.some(x => x.task_id === e.task_id)), ...here], localRollover: false })
+    this.push(...here.filter(e => this.state.tasks[e.task_id]).map(row => ({ kind: 'upsert' as const, table: 'my_day' as const, row })))
+    const me = this.me()
+    if (roll && me) this.push({ kind: 'update', table: 'profiles', id: me.id, patch: { my_day_rollover: true } })
   }
 
   private push(...ops: Op[]) {
@@ -202,7 +245,8 @@ class Store {
       while (this.state.outbox.length) {
         const op = this.state.outbox[0]
         let error: { code?: string; message: string } | null = null
-        if (op.kind === 'insert') ({ error } = await sb.from(op.table).insert(op.row))
+        if (op.kind === 'upsert') ({ error } = await sb.from(op.table).upsert(op.row))
+        else if (op.kind === 'insert') ({ error } = await sb.from(op.table).insert(op.row))
         else if (op.kind === 'update') ({ error } = await sb.from(op.table).update(op.patch).eq('id', op.id))
         else ({ error } = await sb.from(op.table).delete().match(op.match))
         if (error && error.code !== '23505') {
@@ -391,6 +435,60 @@ class Store {
   }
   toggleTask(t: Task) { this.updateTask(t.id, { done: !t.done, done_at: t.done ? null : now() }) }
   deleteTask(id: string) { this.push({ kind: 'delete', table: 'tasks', match: { id } }) }
+
+  /** Save a job's note (an empty one removes it). */
+  setNotes(id: string, notes: string) {
+    if (DEMO || this.state.notesOnServer) this.updateTask(id, { notes: notes || null })
+    else this.set({ localNotes: { ...this.state.localNotes, [id]: notes } })
+  }
+
+  // ---------- My Day (each person's own) ----------
+  /** Change My Day: through the queue once the my_day table exists, else only on this device. */
+  private pushMyDay(ops: Op[]) {
+    if (!ops.length) return
+    if (this.state.myDayOnServer) { this.push(...ops); return }
+    let s = this.state
+    for (const op of ops) s = apply(s, op)
+    this.set({ myDay: s.myDay })
+  }
+  private putInMyDay(rows: MyDayEntry[]) { this.pushMyDay(rows.map(row => ({ kind: 'upsert', table: 'my_day', row }))) }
+  /** Redraw when My Day turns over at 1am, and tidy away the old one. */
+  private checkDay() {
+    if (this.day === myDayDate()) return
+    this.day = myDayDate()
+    this.set({})
+    if (this.sb) this.refresh(); else this.clearOldDays()
+  }
+  /**
+   * Remove entries from days gone by, unless My Day rolls over. Only run on fresh data: rollover may have been
+   * ticked on another device. The day is part of the match, so a job added again since then is left alone.
+   */
+  private clearOldDays() {
+    const keep = new Set(currentEntries(this.state))
+    this.pushMyDay(this.state.myDay.filter(e => !keep.has(e))
+      .map(e => ({ kind: 'delete', table: 'my_day', match: { user_id: e.user_id, task_id: e.task_id, day: e.day } })))
+  }
+  /** Put jobs in My Day. Ones already there keep their place. */
+  addToMyDay(ids: string[]) {
+    const user_id = this.state.userId!, day = myDayDate()
+    this.putInMyDay(ids.filter(id => !inMyDay(this.state, id)).map(task_id => ({ user_id, task_id, day, top: null })))
+  }
+  removeFromMyDay(id: string) {
+    this.pushMyDay([{ kind: 'delete', table: 'my_day', match: { user_id: this.state.userId!, task_id: id } }])
+  }
+  /** Tick or untick "roll over". Unticking makes everything count as today's, so it clears at the next 1am and not on the spot. */
+  setRollover(on: boolean) {
+    if (on) this.clearOldDays()
+    else this.putInMyDay(currentEntries(this.state).map(e => ({ ...e, day: myDayDate() })))
+    const me = this.me()
+    if (me && 'my_day_rollover' in me) this.push({ kind: 'update', table: 'profiles', id: me.id, patch: { my_day_rollover: on } })
+    else this.set({ localRollover: on })
+  }
+  /** Make these jobs the top 3, in this order. Any others lose their place. */
+  setTop(ids: string[]) {
+    const place = (id: string) => { const i = ids.slice(0, TOP).indexOf(id); return i < 0 ? null : i + 1 }
+    this.putInMyDay(currentEntries(this.state).filter(e => e.top !== place(e.task_id)).map(e => ({ ...e, top: place(e.task_id) })))
+  }
 
   async createInvite(list_id: string): Promise<string> {
     const code = Array.from(crypto.getRandomValues(new Uint8Array(6)), b => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[b % 32]).join('')

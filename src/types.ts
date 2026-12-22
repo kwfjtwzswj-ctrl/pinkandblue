@@ -7,6 +7,8 @@ export interface Profile {
   list_order?: string[] | null
   /** The list this person's quick add on the Lists screen goes to. Missing until list-order.sql has been run. */
   main_list?: string | null
+  /** Keep My Day past 1am. Missing until notes-my-day.sql has been run. */
+  my_day_rollover?: boolean
 }
 /** How one person arranges their lists: their own order and their main list. */
 export interface ListPrefs { order: string[]; main: string | null }
@@ -28,12 +30,24 @@ export interface Task {
   done_at: string | null
   created_by: string
   created_at: string
+  /** Missing until notes-my-day.sql has been run. */
+  notes?: string | null
+}
+/** One job in this person's own My Day. */
+export interface MyDayEntry {
+  user_id: string; task_id: string
+  /** The My Day it was added for, yyyy-mm-dd (see myDayDate). */
+  day: string
+  /** Its place in the top 3, or null. */
+  top: number | null
 }
 
-export type Table = 'profiles' | 'lists' | 'tasks' | 'list_members' | 'hidden_lists'
+export type Table = 'profiles' | 'lists' | 'tasks' | 'list_members' | 'hidden_lists' | 'my_day'
 
 export type Op =
   | { kind: 'insert'; table: Table; row: Record<string, unknown> }
+  /** Insert, or replace the row that's already there. Only used for my_day. */
+  | { kind: 'upsert'; table: 'my_day'; row: MyDayEntry }
   | { kind: 'update'; table: Table; id: string; patch: Record<string, unknown> }
   | { kind: 'delete'; table: Table; match: Record<string, string> }
 
@@ -51,6 +65,14 @@ export interface State {
   pendingDeletes: Record<string, number>
   /** List order and main list kept on this device, used until list-order.sql has been run. */
   localPrefs: ListPrefs
+  /** This person's My Day, including days that have passed but aren't tidied away yet. */
+  myDay: MyDayEntry[]
+  /** Does the database have the my_day table and the notes column (notes-my-day.sql)? If not, both stay on this device. */
+  myDayOnServer: boolean
+  notesOnServer: boolean
+  /** Notes (job id -> text) and My Day rollover kept on this device until then. */
+  localNotes: Record<string, string>
+  localRollover: boolean
   outbox: Op[]
   online: boolean
   error: string | null
