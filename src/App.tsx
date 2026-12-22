@@ -1203,7 +1203,22 @@ function ListTitle({ list, readOnly }: { list: List; readOnly: boolean }) {
   )
 }
 
-/** Little icons after a job's text: it has a note, it's in My Day. */
+/** One tap to put a job in My Day or take it out, without opening it. My Day is personal, so it works on locked lists too. */
+function DayToggle({ t }: { t: Task }) {
+  const on = inMyDay(useStore(), t.id)
+  const label = on ? 'In My Day. Tap to take it out' : 'Add to My Day'
+  return (
+    <button className={`day-toggle ${on ? 'on' : ''}`} aria-pressed={on} aria-label={`${label}: ${t.text}`} title={label}
+      onClick={() => {
+        if (on) store.removeFromMyDay(t.id); else store.addToMyDay([t.id])
+        toast.show(on ? 'Taken out of My Day' : 'Added to My Day')
+      }}>
+      <span><Icon d={I.sun} size={18} width={2} /></span>
+    </button>
+  )
+}
+
+/** Little icons after a job's text: it has a note, it's in My Day (where the row has no My Day button to say so). */
 function JobMarks({ t, hideDay }: { t: Task; hideDay?: boolean }) {
   const s = useStore()
   const note = !!noteOf(s, t), day = !hideDay && inMyDay(s, t.id)
@@ -1240,10 +1255,11 @@ function TaskRow({ t, onEdit, listName, selected, onSelect, readOnly, extra }: {
         <span className={`check ${t.who ?? 'none'}`}>{t.done && <Icon d={I.check} size={13} width={3.2} />}</span>
       </button>
       <button className="task-text" onClick={onEdit}>
-        {t.text}<JobMarks t={t} hideDay={!!extra} />
+        {t.text}<JobMarks t={t} hideDay={!!extra || !t.done} />
         {listName && <span className="task-list">{listName}</span>}
       </button>
       {due && !t.done && <span className={`due ${due.late ? 'late' : ''} ${due.overdue ? 'overdue' : ''}`}>{due.label}</span>}
+      {!t.done && !extra && <DayToggle t={t} />}
       {!t.done && (
         <button className="who-btn" aria-label={readOnly ? whoName(t.who) : `${whoName(t.who)}. Tap to change`} title={whoName(t.who)} disabled={readOnly}
           onClick={() => store.updateTask(t.id, { who: NEXT[t.who ?? 'none'] })}>
