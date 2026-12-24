@@ -55,7 +55,7 @@ ul { list-style: none; margin: 0; padding: 0; }
 .list-row > svg { color: var(--faint); flex: none; }
 .list-name { display: block; font-size: calc(17px * var(--text-scale)); font-weight: 600; overflow-wrap: anywhere; }
 .meta { display: block; font-size: calc(13px * var(--text-scale)); color: var(--muted); margin-top: 3px; }
-.job-tiles { display: flex; gap: 10px; margin-bottom: 12px; }
+.job-tiles { display: flex; gap: 8px; margin-bottom: 12px; }
 .job-tile {
   flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: 64px; padding: 10px 12px 10px 14px;
   border: 1.5px solid var(--border); border-radius: 14px; color: var(--ink); text-decoration: none;
@@ -63,10 +63,15 @@ ul { list-style: none; margin: 0; padding: 0; }
 .job-tile.pink { border-color: color-mix(in srgb, var(--pink) 35%, var(--bg)); }
 .job-tile.blue { border-color: color-mix(in srgb, var(--blue) 35%, var(--bg)); }
 .job-tiles { flex-wrap: wrap; }
-.job-tile.overdue { flex-basis: 100%; min-height: 56px; border-color: color-mix(in srgb, var(--late) 35%, var(--bg)); }
+.job-tile.overdue { border-color: color-mix(in srgb, var(--late) 35%, var(--bg)); }
 .job-tile > svg { color: var(--faint); flex: none; }
 .job-tile-name { display: block; font-size: calc(15px * var(--text-scale)); font-weight: 600; }
 .job-tile .meta { margin-top: 2px; }
+/* All pink, All blue and Overdue: three across, under My Day. */
+.job-tile.small { flex: 1 1 0; flex-direction: column; align-items: flex-start; justify-content: center; gap: 0; min-height: 54px; padding: 7px 6px 7px 11px; }
+.job-tile.small .meta { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.job-tile.small .dot { width: 8px; height: 8px; }
+.job-tile.pink .dot { background: var(--pink); } .job-tile.blue .dot { background: var(--blue); } .job-tile.overdue .dot { background: var(--late); }
 .task-list { display: inline-block; width: 100%; font-size: calc(12px * var(--text-scale)); color: var(--muted); margin-top: 2px; }
 .done .task-list { text-decoration: none; }
 .jobs-screen .tasks { padding-bottom: calc(env(safe-area-inset-bottom) + 24px); }
@@ -175,6 +180,7 @@ legend { font-size: calc(13px * var(--text-scale)); font-weight: 600; color: var
 .bulk-date { flex: 1; display: flex; align-items: center; gap: 10px; font-size: calc(14px * var(--text-scale)); font-weight: 600; color: var(--ink2); }
 .bulk-date input { flex: 1; min-width: 0; height: 44px; padding: 0 12px; border: 1.5px solid var(--border); border-radius: 12px; background: var(--bg); color: var(--ink); font-size: calc(16px * var(--text-scale)); }
 .bulk-bar .text-btn { align-self: center; }
+.bulk-actions { display: flex; justify-content: space-around; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .add-bar.pink .add-btn { background: var(--pink); color: var(--on-pink); } .add-bar.blue .add-btn { background: var(--blue); color: var(--on-blue); }
 /* Hidden until the add button is tapped. It stays in the page (not display:none) so the
@@ -384,10 +390,11 @@ a.text-btn { text-decoration: none; }
 .title-btn svg { margin-left: 10px; color: var(--muted); vertical-align: 1px; }
 .rename { margin: 0 0 16px; }
 
-/* ---------- + Add a list, with the list settings cog beside it and the join code below ---------- */
-.list-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-top: 20px; }
-.list-actions .text-btn { flex-basis: 100%; }
-.fab.inline { position: static; box-shadow: none; }
+/* ---------- My lists +, with the list settings cog at the far end ---------- */
+.lists-head { display: flex; align-items: center; min-height: 44px; margin-top: 4px; }
+.lists-head .icon-btn { color: var(--ink); }
+.lists-head a.icon-btn { margin-left: auto; margin-right: -8px; color: var(--ink2); }
+.new-list { margin: 4px 0 12px; }
 
 /* ---------- notes and My Day ---------- */
 .field textarea {
@@ -420,7 +427,7 @@ fieldset:disabled textarea { opacity: .75; }
 .pick-top:disabled { opacity: .45; }
 
 /* The floating add button can be dragged anywhere. */
-.fab:not(.inline, .preview) { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.fab:not(.preview) { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .fab.dragging { cursor: grabbing; opacity: .9; transition: none; }
 
 /* My Day button on a job row: faint until the job is in My Day, then filled. */
