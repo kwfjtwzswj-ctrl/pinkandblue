@@ -425,12 +425,12 @@ function ThemePicker({ colour }: { colour: Colour | undefined }) {
 }
 
 // The big add button on a list. `tint` is the colour it takes on that screen.
-function AddButton({ look, tint, onClick, preview, inline, label = 'Add a job' }: { look: AddLook; tint: 'pink' | 'blue' | 'ink'; onClick?: () => void; preview?: boolean; /** Sits in the page instead of floating over it. */ inline?: boolean; label?: string }) {
+function AddButton({ look, tint, onClick, preview, label = 'Add a job' }: { look: AddLook; tint: 'pink' | 'blue' | 'ink'; onClick?: () => void; preview?: boolean; label?: string }) {
   const icon = look.size === 'huge' ? 34 : 28
   const saved = useSyncExternalStore(addSpot.subscribe, addSpot.get)
   const [drag, setDrag] = useState<AddSpot | null>(null)
   const g = useRef<{ x: number; y: number; left: number; top: number; moved: boolean; spot: AddSpot | null } | null>(null)
-  const floats = !preview && !inline
+  const floats = !preview
   const spot = floats ? drag ?? saved : null
   const down = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (e.button !== 0) return
@@ -456,7 +456,7 @@ function AddButton({ look, tint, onClick, preview, inline, label = 'Add a job' }
   // Letting go after a drag also counts as a click, which mustn't open the add box.
   const click = () => { const dragged = g.current?.moved; g.current = null; if (!dragged) onClick?.() }
   return (
-    <button type="button" className={`fab ${look.shape} ${look.size} ${tint} ${preview ? 'preview' : ''} ${inline ? 'inline' : ''} ${drag ? 'dragging' : ''}`}
+    <button type="button" className={`fab ${look.shape} ${look.size} ${tint} ${preview ? 'preview' : ''} ${drag ? 'dragging' : ''}`}
       style={spot ? { left: `${spot.x * 100}vw`, top: `${spot.y * 100}dvh`, right: 'auto', bottom: 'auto', translate: `${-spot.x * 100}% ${-spot.y * 100}%` } : undefined}
       onClick={click} {...(floats ? { onPointerDown: down, onPointerMove: move, onPointerUp: up, onPointerCancel: cancel, title: 'Drag to move' } : {})}
       aria-label={look.shape === 'round' ? label : undefined} tabIndex={preview ? -1 : undefined} aria-hidden={preview || undefined}>
@@ -581,25 +581,25 @@ function ListsScreen() {
       </header>
       <h1 aria-label="Job Lists"><span className="pink-t">JOB</span><span className="blue-t">LISTS</span></h1>
       <JobTiles />
+      <div className="lists-head">
+        <h2>My lists</h2>
+        <button className="icon-btn" aria-label="Add a list" title="Add a list" onClick={() => setAdding(true)}><Icon d={I.plus} size={24} width={2.6} /></button>
+        {lists.length > 0 && <a className="icon-btn" href="#/list-settings" aria-label="List settings" title="List settings"><Icon d={I.cog} size={22} width={2} /></a>}
+      </div>
+      {adding && (
+        <form className="inline-add new-list" onSubmit={create}>
+          <input autoFocus aria-label="List name" placeholder="List name" maxLength={80} value={name} onChange={e => setName(e.target.value)}
+            onBlur={() => !name && setAdding(false)} onKeyDown={e => { if (e.key === 'Escape') { setName(''); setAdding(false) } }} enterKeyHint="done" />
+          <button className="primary small">Create</button>
+        </form>
+      )}
       <ul className="lists">
         {lists.map(l => <ListRow key={l.id} l={l} isMain={l.id === main?.id} actions={actions} open={openRow?.id === l.id ? openRow.side : null}
           onOpen={side => setOpenRow(side ? { id: l.id, side } : null)} />)}
       </ul>
       {lists.length > 0 && <p className="note swipe-hint">Swipe a list right to archive it, or left to hide or delete it.</p>}
-      {lists.length === 0 && !adding && <p className="note">No lists yet. Make one, or join your partner's with their invite code.</p>}
-      {adding ? (
-        <form className="inline-add" onSubmit={create}>
-          <input autoFocus aria-label="List name" placeholder="List name" value={name} onChange={e => setName(e.target.value)} onBlur={() => !name && setAdding(false)} />
-          <button className="primary small">Create</button>
-        </form>
-      ) : (
-        <div className="list-actions">
-          {/* Always with words, so it can't be mistaken for the round Add a job button. */}
-          <AddButton look={{ ...look, shape: 'pill' }} tint={addTint(look, 'all', store.me()?.colour)} inline onClick={() => setAdding(true)} label="Add a list" />
-          {lists.length > 0 && <a className="icon-btn" href="#/list-settings" aria-label="List settings" title="List settings"><Icon d={I.cog} size={24} width={2} /></a>}
-          <button className="text-btn muted" onClick={() => setJoining(true)}><Icon d={I.link} size={18} />Join with a code</button>
-        </div>
-      )}
+      {lists.length === 0 && !adding && <p className="note">No lists yet. Tap + to make one, or join your partner's with their invite code.</p>}
+      <button className="text-btn muted" onClick={() => setJoining(true)}><Icon d={I.link} size={18} />Join with a code</button>
       {!adding && <QuickAdd lists={lists} main={main} />}
       {joining && <JoinSheet onClose={() => setJoining(false)} />}
       {more && (

@@ -390,10 +390,11 @@ a.text-btn { text-decoration: none; }
 .title-btn svg { margin-left: 10px; color: var(--muted); vertical-align: 1px; }
 .rename { margin: 0 0 16px; }
 
-/* ---------- + Add a list, with the list settings cog beside it and the join code below ---------- */
-.list-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-top: 20px; }
-.list-actions .text-btn { flex-basis: 100%; }
-.fab.inline { position: static; box-shadow: none; }
+/* ---------- My lists +, with the list settings cog at the far end ---------- */
+.lists-head { display: flex; align-items: center; min-height: 44px; margin-top: 4px; }
+.lists-head .icon-btn { color: var(--ink); }
+.lists-head a.icon-btn { margin-left: auto; margin-right: -8px; color: var(--ink2); }
+.new-list { margin: 4px 0 12px; }
 
 /* ---------- notes and My Day ---------- */
 .field textarea {
@@ -426,7 +427,7 @@ fieldset:disabled textarea { opacity: .75; }
 .pick-top:disabled { opacity: .45; }
 
 /* The floating add button can be dragged anywhere. */
-.fab:not(.inline, .preview) { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.fab:not(.preview) { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .fab.dragging { cursor: grabbing; opacity: .9; transition: none; }
 
 /* My Day button on a job row: faint until the job is in My Day, then filled. */
