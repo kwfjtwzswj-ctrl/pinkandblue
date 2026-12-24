@@ -73,6 +73,8 @@ export interface State {
   /** Notes (job id -> text) and My Day rollover kept on this device until then. */
   localNotes: Record<string, string>
   localRollover: boolean
+  /** When this device last changed each list or its jobs (list id -> time). See lastUpdated in store.ts. */
+  touched: Record<string, string>
   outbox: Op[]
   online: boolean
   error: string | null

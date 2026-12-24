@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react'
-import { DEMO, PASSKEYS, RECOVERY, deviceName, listPrefs, store } from './store'
+import { DEMO, PASSKEYS, RECOVERY, deviceName, lastUpdated, listPrefs, store } from './store'
 import { addLook, addSpot, spotAt, type AddLook, type AddSpot } from './addButton'
 import type { Colour, List, Profile, Task, Who } from './types'
 import { UNDO_CHOICES, toast, undoSeconds } from './toast'
+import { MOVE_ORDERS, moveOrder } from './moveOrder'
 import { TEXT_SIZES, textSize } from './textSize'
 import { NEW_JOBS, canListen, listen, parseSpoken } from './voice'
 import { TOP, currentEntries, inMyDay, noteOf, rollover } from './myDay'
@@ -49,6 +50,7 @@ const I = {
   sun: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4',
   note: 'M5 4h14v11l-5 5H5zM14 20v-5h5M8.5 9h7M8.5 12.5h4',
   pencil: 'M4 20l1-4L16.5 4.5a2 2 0 0 1 3 3L8 19z',
+  move: 'M4 12h15M13 6l6 6-6 6',
   flag: 'M6 21V4M6 5h11l-2.5 4L17 13H6',
   key: 'M15 7a3 3 0 1 1 0 .01M13 10l-9 9v2h3l1-1v-2h2v-2h2l1.5-1.5',
 }
@@ -508,12 +510,28 @@ function TextSizePicker() {
   )
 }
 
+function MoveOrderPicker() {
+  const order = useSyncExternalStore(moveOrder.subscribe, moveOrder.get)
+  return (
+    <section className="stack add-look">
+      <h2>Moving jobs</h2>
+      <p className="note">The order your lists appear in when you move a job.</p>
+      <fieldset className="seg">
+        <legend className="sr-only">Order of lists when moving a job</legend>
+        {MOVE_ORDERS.map(([v, label]) => (
+          <button type="button" key={v} className={`seg-opt all ${order === v ? 'on' : ''}`} aria-pressed={order === v} onClick={() => moveOrder.set(v)}>{label}</button>
+        ))}
+      </fieldset>
+    </section>
+  )
+}
+
 function UndoPicker() {
   const secs = useSyncExternalStore(toast.subscribe, undoSeconds)
   return (
     <section className="stack add-look">
       <h2>Undo time</h2>
-      <p className="note">How long you get to undo deleting, archiving or hiding a list. A deleted list is only removed for good once this runs out.</p>
+      <p className="note">How long you get to undo moving jobs, or deleting, archiving or hiding a list. A deleted list is only removed for good once this runs out.</p>
       <fieldset className="seg">
         <legend className="sr-only">Undo time</legend>
         {UNDO_CHOICES.map(n => (
@@ -621,23 +639,15 @@ function JobTiles() {
       {(['pink', 'blue'] as Colour[]).map(c => {
         const n = open.filter(t => t.who === c).length
         return (
-          <a key={c} className={`job-tile ${c}`} href={`#/jobs/${c}`}>
-            <span className="dot" />
-            <span className="grow">
-              <span className="job-tile-name">All {c} jobs</span>
-              <span className="meta">{n === 0 ? 'Nothing to do' : `${n} to do`}</span>
-            </span>
-            <Icon d={I.next} size={16} />
+          <a key={c} className={`job-tile small ${c}`} href={`#/jobs/${c}`} aria-label={`All ${c} jobs, ${n} to do`}>
+            <span className="job-tile-name">All {c}</span>
+            <span className="meta"><span className="dot" />{n === 0 ? 'None' : `${n} to do`}</span>
           </a>
         )
       })}
-      <a className="job-tile overdue" href="#/jobs/all/overdue">
-        <span className="dot" />
-        <span className="grow">
-          <span className="job-tile-name">Overdue</span>
-          <span className="meta">{nOverdue === 0 ? 'Nothing overdue' : `${nOverdue} overdue`}</span>
-        </span>
-        <Icon d={I.next} size={16} />
+      <a className="job-tile small overdue" href="#/jobs/all/overdue" aria-label={`Overdue jobs, ${nOverdue} to do`}>
+        <span className="job-tile-name">Overdue</span>
+        <span className="meta"><span className="dot" />{nOverdue === 0 ? 'None' : `${nOverdue} to do`}</span>
       </a>
     </nav>
   )
@@ -905,6 +915,7 @@ function SettingsScreen() {
       <section className="settings-section">{/* The key starts it afresh when your colour changes, as that can change the default theme. */}<ThemePicker key={me?.colour} colour={me?.colour} /></section>
       <TextSizePicker />
       <AddButtonPicker mine={me?.colour} />
+      <MoveOrderPicker />
       <UndoPicker />
       {!DEMO && <PasskeySettings />}
       {!DEMO && (
@@ -1164,7 +1175,7 @@ function ListScreen({ id }: { id: string }) {
         {showDone && <ul>{done.map(t => <TaskRow key={t.id} readOnly={readOnly} {...rowProps(t)} />)}</ul>}
       </div>
       {readOnly ? null : selecting ? (
-        <BulkBar picked={picked} allPicked={visible.length > 0 && picked.length === visible.length}
+        <BulkBar picked={picked} onMoved={stopSelect} allPicked={visible.length > 0 && picked.length === visible.length}
           onAll={() => setSelected(new Set(picked.length === visible.length ? [] : visible.map(t => t.id)))} />
       ) : (
         <>
@@ -1271,8 +1282,9 @@ function TaskRow({ t, onEdit, listName, selected, onSelect, readOnly, extra }: {
   )
 }
 
-/** Bottom bar shown while selecting jobs: set colour or due date on all of them at once. */
-function BulkBar({ picked, allPicked, onAll }: { picked: Task[]; allPicked: boolean; onAll: () => void }) {
+/** Bottom bar shown while selecting jobs: set colour or due date on all of them at once, or move them. */
+function BulkBar({ picked, allPicked, onAll, onMoved }: { picked: Task[]; allPicked: boolean; onAll: () => void; onMoved: () => void }) {
+  const [moving, setMoving] = useState(false)
   const ids = picked.map(t => t.id)
   const none = ids.length === 0
   const sameWho = picked.length > 0 && picked.every(t => t.who === picked[0].who) ? picked[0].who : undefined
@@ -1300,10 +1312,43 @@ function BulkBar({ picked, allPicked, onAll }: { picked: Task[]; allPicked: bool
         </label>
         <button type="button" className="text-btn muted" disabled={none || picked.every(t => !t.due)} onClick={() => store.updateTasks(ids, { due: null })}>Clear date</button>
       </span>
-      <button type="button" className="text-btn" disabled={none} onClick={() => { store.addToMyDay(ids); toast.show(`Added ${ids.length} ${ids.length === 1 ? 'job' : 'jobs'} to My Day`) }}>
-        <Icon d={I.sun} size={18} width={2} />Add to My Day
-      </button>
+      <span className="bulk-actions">
+        <button type="button" className="text-btn" disabled={none} onClick={() => { store.addToMyDay(ids); toast.show(`Added ${ids.length} ${ids.length === 1 ? 'job' : 'jobs'} to My Day`) }}>
+          <Icon d={I.sun} size={18} width={2} />Add to My Day
+        </button>
+        <button type="button" className="text-btn" disabled={none} onClick={() => setMoving(true)}><Icon d={I.move} size={18} />Move</button>
+      </span>
+      {moving && <MoveSheet jobs={picked} onClose={() => setMoving(false)} onMoved={onMoved} />}
     </div>
+  )
+}
+
+/** Pick the list to move jobs to. Moves them straight away, with Undo. */
+function MoveSheet({ jobs, onClose, onMoved }: { jobs: Task[]; onClose: () => void; onMoved: () => void }) {
+  const s = useStore()
+  const order = useSyncExternalStore(moveOrder.subscribe, moveOrder.get)
+  const others = Object.values(s.lists).filter(l => isActive(s, l) && jobs.some(t => t.list_id !== l.id))
+  const updated = lastUpdated(s)
+  const lists = others.filter(l => !isReadOnly(l)).sort((a, b) =>
+    (order === 'recent' ? updated(b).localeCompare(updated(a)) : 0) || a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true }))
+  const move = (l: List) => {
+    const undo = store.moveTasks(jobs.map(t => t.id), l.id)
+    onMoved()
+    toast.show(jobs.length === 1 ? `Moved to "${l.name}"` : `Moved ${jobs.length} jobs to "${l.name}"`, undo)
+  }
+  return (
+    <Sheet title={jobs.length === 1 ? 'Move job' : `Move ${jobs.length} jobs`} onClose={onClose}>
+      <nav className="menu-list" aria-label="Move to">
+        {lists.map(l => (
+          <button key={l.id} onClick={() => move(l)}>
+            <span className="grow list-name">{l.name}</span>
+            <span className="avatars">{s.members.filter(m => m.list_id === l.id).map(m => <Avatar key={m.user_id} p={s.profiles[m.user_id]} size={26} />)}</span>
+          </button>
+        ))}
+      </nav>
+      {lists.length === 0 && <p className="note">There's no other list to move to yet.</p>}
+      {others.length > lists.length && <p className="note">Locked lists aren't shown, as jobs can't be added to them.</p>}
+    </Sheet>
   )
 }
 
@@ -1472,6 +1517,8 @@ function TaskSheet({ t, onClose, readOnly }: { t: Task; onClose: () => void; rea
   }
   const day = inMyDay(s, t.id)
   const close = () => { save(); saveNotes(); onClose() }
+  const [moving, setMoving] = useState(false)
+  if (moving && !readOnly) return <MoveSheet jobs={[t]} onClose={() => setMoving(false)} onMoved={close} />
   return (
     <Sheet title="Job" onClose={close}>
       <form className="stack" onSubmit={e => { e.preventDefault(); close() }}>
@@ -1499,6 +1546,7 @@ function TaskSheet({ t, onClose, readOnly }: { t: Task; onClose: () => void; rea
         <button type="button" className={`day-btn ${day ? 'on' : ''}`} aria-pressed={day} onClick={() => (day ? store.removeFromMyDay(t.id) : store.addToMyDay([t.id]))}>
           <Icon d={I.sun} size={20} width={2} />{day ? 'In My Day. Tap to remove' : 'Add to My Day'}
         </button>
+        {!readOnly && <button type="button" className="day-btn" onClick={() => setMoving(true)}><Icon d={I.move} size={20} />Move</button>}
         <button className="primary">Done</button>
         {!readOnly && <button type="button" className="text-btn danger" onClick={() => { store.deleteTask(t.id); onClose() }}>Delete job</button>}
       </form>

@@ -42,7 +42,7 @@ function passkeyMessage(err: { name?: string; code?: string; message?: string })
 
 const empty: State = {
   ready: false, userId: null, email: null, profiles: {}, lists: {}, members: [], tasks: {}, hidden: [], pendingDeletes: {}, localPrefs: { order: [], main: null },
-  myDay: [], myDayOnServer: false, notesOnServer: false, localNotes: {}, localRollover: false,
+  myDay: [], myDayOnServer: false, notesOnServer: false, localNotes: {}, localRollover: false, touched: {},
   outbox: [], online: typeof navigator === 'undefined' ? true : navigator.onLine, error: null,
 }
 
@@ -54,6 +54,29 @@ export function listPrefs(s: State): ListPrefs {
   const me = s.userId ? s.profiles[s.userId] : undefined
   if (prefsInProfile(me)) return { order: me.list_order ?? [], main: me.main_list ?? null }
   return s.localPrefs ?? { order: [], main: null }
+}
+
+/**
+ * When a list last changed: a job added or ticked by anyone, or any change made on this device.
+ * The database doesn't record when a job is edited, so other people's edits don't count.
+ */
+export function lastUpdated(s: State): (l: List) => string {
+  const at: Record<string, string> = {}
+  // Compared as moments, since the server and this device write the same time differently.
+  const seen = (id: string, time: string | null | undefined) => { if (time && (!at[id] || Date.parse(time) > Date.parse(at[id]))) at[id] = time }
+  for (const l of Object.values(s.lists)) { seen(l.id, l.created_at); seen(l.id, s.touched[l.id]) }
+  for (const t of Object.values(s.tasks)) { seen(t.list_id, t.created_at); seen(t.list_id, t.done_at) }
+  return l => new Date(at[l.id] ?? l.created_at).toISOString()
+}
+
+/** The lists a change affects: both of them when it moves a job. */
+function listsIn(s: State, op: Op): string[] {
+  if (op.table === 'lists') return op.kind === 'insert' ? [op.row.id as string] : op.kind === 'update' ? [op.id] : []
+  if (op.table !== 'tasks') return []
+  if (op.kind === 'insert') return [op.row.list_id as string]
+  const was = s.tasks[op.kind === 'update' ? op.id : op.match.id]?.list_id
+  const to = op.kind === 'update' ? op.patch.list_id as string | undefined : undefined
+  return [was, to].filter(id => id !== undefined)
 }
 
 function uid() { return crypto.randomUUID() }
@@ -230,8 +253,12 @@ class Store {
 
   private push(...ops: Op[]) {
     let s = this.state
-    for (const op of ops) s = apply(s, op)
-    this.state = s
+    const touched = { ...s.touched }
+    for (const op of ops) {
+      for (const id of listsIn(s, op)) touched[id] = now()
+      s = apply(s, op)
+    }
+    this.state = { ...s, touched }
     this.set({ outbox: this.sb ? [...this.state.outbox, ...ops] : [] })
     this.flush()
   }
@@ -432,6 +459,19 @@ class Store {
   /** Apply the same change to several tasks at once (bulk edit). */
   updateTasks(ids: string[], patch: Partial<Task>) {
     if (ids.length) this.push(...ids.map(id => ({ kind: 'update' as const, table: 'tasks' as const, id, patch })))
+  }
+  /** Move jobs to another list. Returns a function that puts them back where they were. */
+  moveTasks(ids: string[], list_id: string): () => void {
+    const from = ids.flatMap(id => { const t = this.state.tasks[id]; return t && t.list_id !== list_id ? [{ id, list_id: t.list_id }] : [] })
+    this.updateTasks(from.map(f => f.id), { list_id })
+    return () => {
+      // Leave alone any job that has since been deleted or moved on, or whose old list can't take it back.
+      const back = from.filter(f => {
+        const l = this.state.lists[f.list_id]
+        return this.state.tasks[f.id]?.list_id === list_id && l && !l.locked && !l.archived_at
+      })
+      if (back.length) this.push(...back.map(f => ({ kind: 'update' as const, table: 'tasks' as const, id: f.id, patch: { list_id: f.list_id } })))
+    }
   }
   toggleTask(t: Task) { this.updateTask(t.id, { done: !t.done, done_at: t.done ? null : now() }) }
   deleteTask(id: string) { this.push({ kind: 'delete', table: 'tasks', match: { id } }) }
