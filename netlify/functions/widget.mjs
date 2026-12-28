@@ -1,4 +1,4 @@
-// GET /api/widget -> { tasks: [{ id, text, who, due }] }
+// GET /api/widget -> { tasks: [{ id, text, who, due }], total, pink, blue }
 // The open tasks for the Claude Home Screen widget, read through supabase/widget.sql.
 // Read-only. Uses the same public Supabase URL and publishable key as the web app.
 import { readFileSync } from "node:fs";
@@ -35,5 +35,10 @@ export default async () => {
   });
   if (!r.ok) return json({ error: `Supabase answered ${r.status}. Has supabase/widget.sql been run?` }, 503);
   const rows = await r.json();
-  return json({ tasks: rows.map(({ id, text, who, due }) => ({ id, text, who, due })) });
+  // total, pink and blue count all open tasks, not just the first 30 sent here.
+  const first = rows[0] ?? { total: 0, pink: 0, blue: 0 }
+  return json({
+    tasks: rows.map(({ id, text, who, due }) => ({ id, text, who, due })),
+    total: Number(first.total ?? rows.length), pink: Number(first.pink ?? 0), blue: Number(first.blue ?? 0),
+  });
 };
