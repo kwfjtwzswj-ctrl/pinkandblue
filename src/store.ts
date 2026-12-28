@@ -41,8 +41,8 @@ function passkeyMessage(err: { name?: string; code?: string; message?: string })
 }
 
 const empty: State = {
-  ready: false, userId: null, email: null, profiles: {}, lists: {}, members: [], tasks: {}, hidden: [], pendingDeletes: {}, localPrefs: { order: [], main: null },
-  myDay: [], myDayOnServer: false, notesOnServer: false, localNotes: {}, localRollover: false, touched: {},
+  ready: false, userId: null, email: null, profiles: {}, lists: {}, members: [], tasks: {}, hidden: [], pendingDeletes: {}, pendingTaskDeletes: {}, localPrefs: { order: [], main: null },
+  myDay: [], myDayOnServer: false, notesOnServer: false, localNotes: {}, localRollover: false, touched: {}, localTaskOrder: {},
   outbox: [], online: typeof navigator === 'undefined' ? true : navigator.onLine, error: null,
 }
 
@@ -54,6 +54,16 @@ export function listPrefs(s: State): ListPrefs {
   const me = s.userId ? s.profiles[s.userId] : undefined
   if (prefsInProfile(me)) return { order: me.list_order ?? [], main: me.main_list ?? null }
   return s.localPrefs ?? { order: [], main: null }
+}
+
+/** Has the database got the lists.task_order column yet (task-order.sql)? */
+const orderInList = (l: List | undefined): l is List => !!l && 'task_order' in l
+
+/** The jobs' manual order on a list (task ids, top first). Empty means nobody has ordered it: sort by due date. */
+export function taskOrder(s: State, listId: string): string[] {
+  const l = s.lists[listId]
+  if (orderInList(l)) return l.task_order ?? []
+  return s.localTaskOrder?.[listId] ?? []
 }
 
 /**
@@ -221,6 +231,14 @@ class Store {
     if (prefsInProfile(me) && !me.list_order?.length && !me.main_list && (local.order.length || local.main)) {
       this.saveListPrefs({ order: local.order, main: local.main })
       this.set({ localPrefs: { order: [], main: null } })
+    }
+    // Same for job orders set on this device before task-order.sql was run.
+    const moved = Object.entries(s.localTaskOrder ?? {}).filter(([id]) => orderInList(s.lists[id]))
+    if (moved.length) {
+      for (const [id, order] of moved) if (!s.lists[id].task_order?.length && order.length) this.setTaskOrder(id, order)
+      const localTaskOrder = { ...this.state.localTaskOrder }
+      for (const [id] of moved) delete localTaskOrder[id]
+      this.set({ localTaskOrder })
     }
     this.moveNotesToServer()
     if (!d.error) {
@@ -436,12 +454,17 @@ class Store {
   /** Send the deletes whose undo time has run out (also catches ones left over if the app was closed). */
   private commitDeletes() {
     if (!this.state.userId) return
-    const due = Object.entries(this.state.pendingDeletes).filter(([, at]) => at <= Date.now()).map(([id]) => id)
-    if (!due.length) return
-    const pendingDeletes = { ...this.state.pendingDeletes }
+    const ready = (m: Record<string, number> | undefined) => Object.entries(m ?? {}).filter(([, at]) => at <= Date.now()).map(([id]) => id)
+    const due = ready(this.state.pendingDeletes), dueTasks = ready(this.state.pendingTaskDeletes)
+    if (!due.length && !dueTasks.length) return
+    const pendingDeletes = { ...this.state.pendingDeletes }, pendingTaskDeletes = { ...this.state.pendingTaskDeletes }
     for (const id of due) delete pendingDeletes[id]
-    this.state = { ...this.state, pendingDeletes }
-    this.push(...due.filter(id => this.state.lists[id]).map(id => ({ kind: 'delete' as const, table: 'lists' as const, match: { id } })))
+    for (const id of dueTasks) delete pendingTaskDeletes[id]
+    this.state = { ...this.state, pendingDeletes, pendingTaskDeletes }
+    this.push(
+      ...due.filter(id => this.state.lists[id]).map(id => ({ kind: 'delete' as const, table: 'lists' as const, match: { id } })),
+      ...dueTasks.filter(id => this.state.tasks[id]).map(id => ({ kind: 'delete' as const, table: 'tasks' as const, match: { id } })),
+    )
   }
   leaveList(id: string) {
     this.push({ kind: 'delete', table: 'list_members', match: { list_id: id, user_id: this.state.userId! } })
@@ -474,7 +497,26 @@ class Store {
     }
   }
   toggleTask(t: Task) { this.updateTask(t.id, { done: !t.done, done_at: t.done ? null : now() }) }
-  deleteTask(id: string) { this.push({ kind: 'delete', table: 'tasks', match: { id } }) }
+  /**
+   * Delete a job. It vanishes straight away, but the database delete waits for this
+   * person's undo time so Undo can still bring it back.
+   */
+  deleteTask(id: string) {
+    const secs = undoSeconds()
+    if (secs === 0) { this.push({ kind: 'delete', table: 'tasks', match: { id } }); return }
+    this.set({ pendingTaskDeletes: { ...this.state.pendingTaskDeletes, [id]: Date.now() + secs * 1000 } })
+    setTimeout(() => this.commitDeletes(), secs * 1000 + 50)
+  }
+  undoTaskDelete(id: string) {
+    const { [id]: _gone, ...rest } = this.state.pendingTaskDeletes
+    this.set({ pendingTaskDeletes: rest })
+  }
+  /** Put a list's jobs in this order (task ids, top first), for everyone on the list. Pass [] to go back to sorting by due date. */
+  setTaskOrder(listId: string, order: string[]) {
+    const l = this.state.lists[listId]
+    if (orderInList(l)) this.push({ kind: 'update', table: 'lists', id: listId, patch: { task_order: order } })
+    else this.set({ localTaskOrder: { ...this.state.localTaskOrder, [listId]: order } })
+  }
 
   /** Save a job's note (an empty one removes it). */
   setNotes(id: string, notes: string) {
