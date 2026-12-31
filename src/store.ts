@@ -1,7 +1,8 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { undoSeconds } from './toast'
 import { TOP, currentEntries, inMyDay, myDayDate } from './myDay'
-import type { Colour, List, ListPrefs, Member, MyDayEntry, Op, Profile, State, Task, Who } from './types'
+import { comeBack, dayOf, isRepeat, localDate } from './repeat'
+import type { Colour, List, ListPrefs, Member, MyDayEntry, Op, Profile, RepeatFields, State, Task, Who } from './types'
 
 const URL = import.meta.env.VITE_SUPABASE_URL as string | undefined
 const KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
@@ -42,7 +43,7 @@ function passkeyMessage(err: { name?: string; code?: string; message?: string })
 
 const empty: State = {
   ready: false, userId: null, email: null, profiles: {}, lists: {}, members: [], tasks: {}, hidden: [], pendingDeletes: {}, pendingTaskDeletes: {}, localPrefs: { order: [], main: null },
-  myDay: [], myDayOnServer: false, notesOnServer: false, localNotes: {}, localRollover: false, touched: {}, localTaskOrder: {},
+  myDay: [], myDayOnServer: false, notesOnServer: false, repeatsOnServer: false, localNotes: {}, localRollover: false, touched: {}, localTaskOrder: {},
   outbox: [], online: typeof navigator === 'undefined' ? true : navigator.onLine, error: null,
 }
 
@@ -137,6 +138,7 @@ class Store {
   private sb: SupabaseClient | null = DEMO ? null : createClient(URL!, KEY!)
   private flushing = false
   private day = myDayDate()
+  private date = localDate()
   private refreshTimer: ReturnType<typeof setTimeout> | null = null
 
   constructor() {
@@ -222,6 +224,7 @@ class Store {
       myDay: d.error || !this.state.myDayOnServer ? this.state.myDay : d.data as MyDayEntry[],
       // With no jobs at all we can't tell, so leave it as it was.
       notesOnServer: tasks.length ? 'notes' in tasks[0] : this.state.notesOnServer,
+      repeatsOnServer: tasks.length ? 'repeat_unit' in tasks[0] : this.state.repeatsOnServer,
     }
     for (const op of this.state.outbox) s = apply(s, op)
     this.state = s
@@ -241,6 +244,7 @@ class Store {
       this.set({ localTaskOrder })
     }
     this.moveNotesToServer()
+    this.reviveRepeats()
     if (!d.error) {
       if (!this.state.myDayOnServer) this.moveMyDayToServer(d.data as MyDayEntry[])
       this.clearOldDays()
@@ -478,11 +482,59 @@ class Store {
     this.push({ kind: 'insert', table: 'tasks', row: row as unknown as Record<string, unknown> })
     return row.id
   }
-  updateTask(id: string, patch: Partial<Task>) { this.push({ kind: 'update', table: 'tasks', id, patch }) }
+  updateTask(id: string, patch: Partial<Task>) { this.updateTasks([id], patch) }
   /** Apply the same change to several tasks at once (bulk edit). */
   updateTasks(ids: string[], patch: Partial<Task>) {
-    if (ids.length) this.push(...ids.map(id => ({ kind: 'update' as const, table: 'tasks' as const, id, patch })))
+    const ops = ids.flatMap(id => {
+      const t = this.state.tasks[id]
+      let p = patch
+      if (t && isRepeat(t) && 'due' in patch) {
+        // A repeating job always has a next date, and a new date also sets the day of the month it comes back on.
+        const { due, ...rest } = patch
+        p = due ? { repeat_day: dayOf(due), ...patch } : rest
+      }
+      return Object.keys(p).length ? [{ kind: 'update' as const, table: 'tasks' as const, id, patch: p }] : []
+    })
+    if (ops.length) this.push(...ops)
   }
+  // ---------- repeating jobs (see repeat.ts) ----------
+  repeatsReady = () => DEMO || this.state.repeatsOnServer
+  addRepeat(f: RepeatFields) {
+    const row: Task = {
+      ...f, notes: f.notes || null, repeat_day: dayOf(f.due),
+      id: uid(), done: false, done_at: null, created_by: this.state.userId!, created_at: now(),
+    }
+    this.push({ kind: 'insert', table: 'tasks', row: row as unknown as Record<string, unknown> })
+  }
+  /**
+   * Tick a repeating job (or skip this turn): it leaves its list and My Day until its next date.
+   * Returns that date and a way to undo.
+   */
+  finishRepeat(id: string, skip = false): { next: string; undo: () => void } {
+    const t = this.state.tasks[id], patch = comeBack(t), next = patch.due
+    const day = this.state.myDay.find(e => e.task_id === id)
+    const before = { due: t.due, done: false, done_at: t.done_at, repeat_day: t.repeat_day }
+    this.push({ kind: 'update', table: 'tasks', id, patch: { ...patch, ...(skip ? {} : { done_at: now() }) } })
+    if (day) this.removeFromMyDay(id)
+    return {
+      next,
+      undo: () => {
+        // Leave it alone if it has been changed or deleted since.
+        if (this.state.tasks[id]?.due !== next) return
+        this.push({ kind: 'update', table: 'tasks', id, patch: before })
+        if (day) this.putInMyDay([day])
+      },
+    }
+  }
+  /** A device still on an older version of the app ticks a repeating job off like any other. Set it going again. */
+  private reviveRepeats() {
+    const { tasks, lists } = this.state
+    const stuck = Object.values(tasks).filter(t => isRepeat(t) && t.done && lists[t.list_id] && !lists[t.list_id].locked && !lists[t.list_id].archived_at)
+    if (stuck.length) this.push(...stuck.map(t => ({
+      kind: 'update' as const, table: 'tasks' as const, id: t.id, patch: comeBack(t, localDate(t.done_at ? new Date(t.done_at) : undefined)),
+    })))
+  }
+
   /** Move jobs to another list. Returns a function that puts them back where they were. */
   moveTasks(ids: string[], list_id: string): () => void {
     const from = ids.flatMap(id => { const t = this.state.tasks[id]; return t && t.list_id !== list_id ? [{ id, list_id: t.list_id }] : [] })
@@ -536,6 +588,8 @@ class Store {
   private putInMyDay(rows: MyDayEntry[]) { this.pushMyDay(rows.map(row => ({ kind: 'upsert', table: 'my_day', row }))) }
   /** Redraw when My Day turns over at 1am, and tidy away the old one. */
   private checkDay() {
+    // Repeating jobs turn up, and jobs become overdue, at midnight.
+    if (this.date !== localDate()) { this.date = localDate(); this.set({}) }
     if (this.day === myDayDate()) return
     this.day = myDayDate()
     this.set({})

@@ -34,7 +34,18 @@ export interface Task {
   created_at: string
   /** Missing until notes-my-day.sql has been run. */
   notes?: string | null
+  /** Repeating jobs only (see repeat.ts). Missing until repeating-jobs.sql has been run, null on ordinary jobs. */
+  repeat_every?: number | null
+  repeat_unit?: RepeatUnit | null
+  /** Count the next date from the due date, or from the day it was ticked. */
+  repeat_from?: RepeatFrom | null
+  /** The day of the month it's meant for, so the 31st survives shorter months. */
+  repeat_day?: number | null
 }
+export type RepeatUnit = 'day' | 'week' | 'month' | 'year'
+export type RepeatFrom = 'due' | 'done'
+/** What the repeating job form fills in. */
+export type RepeatFields = Pick<Task, 'list_id' | 'text' | 'who'> & { notes: string; due: string; repeat_every: number; repeat_unit: RepeatUnit; repeat_from: RepeatFrom }
 /** One job in this person's own My Day. */
 export interface MyDayEntry {
   user_id: string; task_id: string
@@ -76,6 +87,8 @@ export interface State {
   /** Does the database have the my_day table and the notes column (notes-my-day.sql)? If not, both stay on this device. */
   myDayOnServer: boolean
   notesOnServer: boolean
+  /** Does the database have the repeat columns (repeating-jobs.sql)? Until then the Repeating jobs list isn't shown. */
+  repeatsOnServer: boolean
   /** Notes (job id -> text) and My Day rollover kept on this device until then. */
   localNotes: Record<string, string>
   localRollover: boolean
