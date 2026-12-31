@@ -6,6 +6,7 @@ import { UNDO_CHOICES, toast, undoSeconds } from './toast'
 import { MOVE_ORDERS, moveOrder } from './moveOrder'
 import { TEXT_SIZES, textSize } from './textSize'
 import { NEW_JOBS, canListen, listen, parseSpoken } from './voice'
+import { findSimilar } from './duplicates'
 import { TOP, currentEntries, inMyDay, noteOf, rollover } from './myDay'
 import { PRESETS, applyTheme, contrast, defaultTheme, loadCustomTheme, loadTheme, sameTheme, saveCustomTheme, saveTheme, type Theme } from './theme'
 
@@ -750,6 +751,27 @@ function Arrange({ items, onSave, render, className = '' }: {
   )
 }
 
+/** "You've already got one like this": shows the matches and leaves the choice to the person. */
+function DuplicateSheet({ text, matches, onAdd, onSkip, onClose }: { text: string; matches: Task[]; onAdd: () => void; onSkip: () => void; onClose: () => void }) {
+  const s = useStore()
+  return (
+    <Sheet title="Already on your lists?" onClose={onClose}>
+      <p className="note">“{text}” looks like:</p>
+      <ul className="members">
+        {matches.slice(0, 3).map(t => (
+          <li key={t.id}>
+            <span className={`who ${t.who ?? 'none'}`} />
+            <span className="grow">{t.text}</span>
+            <span className="note">{s.lists[t.list_id]?.name}</span>
+          </li>
+        ))}
+      </ul>
+      <button className="primary" onClick={onAdd}>Add it anyway</button>
+      <button className="text-btn muted" onClick={onSkip}>Don’t add it</button>
+    </Sheet>
+  )
+}
+
 /** The big add button on the Lists screen: jobs go straight into this person's main list. */
 function QuickAdd({ lists, main }: { lists: List[]; main: List | null }) {
   const look = useAddLook()
@@ -758,6 +780,7 @@ function QuickAdd({ lists, main }: { lists: List[]; main: List | null }) {
   const [draft, setDraft] = useState('')
   const [who, setWho] = useState<Who>(null)
   const input = useRef<HTMLInputElement>(null)
+  const [matches, setMatches] = useState<Task[]>([])
   if (lists.length === 0) return null
   const filter: Filter = who ?? 'all'
   // Focus inside the tap itself, so phones bring the keyboard up straight away.
@@ -770,10 +793,17 @@ function QuickAdd({ lists, main }: { lists: List[]; main: List | null }) {
   const add = (e: FormEvent) => {
     e.preventDefault()
     if (!main || !draft.trim()) return
+    const found = findSimilar(store.get(), draft)
+    if (found.length) { setMatches(found); input.current?.blur(); return } // keyboard out of the way of the question
+    save()
+  }
+  const save = () => {
+    if (!main) return
     store.addTask(main.id, draft.trim(), who); setDraft('')
     toast.show(`Added to "${main.name}"`)
     input.current?.focus() // stay open for the next one
   }
+  const answer = (then: () => void) => { setMatches([]); then() }
   const cycleWho = () => setWho(w => (w === null ? 'pink' : w === 'pink' ? 'blue' : null))
   return (
     <>
@@ -790,6 +820,10 @@ function QuickAdd({ lists, main }: { lists: List[]; main: List | null }) {
         <button className="add-btn" aria-label="Save job" tabIndex={adding ? 0 : -1}><Icon d={I.check} width={2.6} /></button>
       </form>
       {!adding && <AddButton look={look} tint={addTint(look, 'all', store.me()?.colour)} onClick={openAdd} label="Add a job" />}
+      {matches.length > 0 && (
+        <DuplicateSheet text={draft.trim()} matches={matches} onAdd={() => answer(save)}
+          onSkip={() => answer(() => { setDraft(''); input.current?.focus() })} onClose={() => setMatches([])} />
+      )}
       {picking && (
         <Sheet title="Pick your main list" onClose={() => setPicking(false)}>
           <p className="note">Jobs you add from the Lists screen go into your main list. You can change it any time with <b>Order &amp; main list</b>.</p>
@@ -1130,6 +1164,7 @@ function ListScreen({ id }: { id: string }) {
   const [adding, setAdding] = useState(false)
   const [arranging, setArranging] = useState(false)
   const input = useRef<HTMLInputElement>(null)
+  const [matches, setMatches] = useState<Task[]>([])
   const look = useAddLook()
   const all = useMemo(() => Object.values(s.tasks).filter(t => t.list_id === id), [s.tasks, id])
   const backTo = list && isArchived(list) ? '#/archived' : list && isHidden(s, list.id) ? '#/hidden' : '#/'
@@ -1147,9 +1182,15 @@ function ListScreen({ id }: { id: string }) {
   const add = (e: FormEvent) => {
     e.preventDefault()
     if (!draft.trim()) return
+    const found = findSimilar(store.get(), draft)
+    if (found.length) { setMatches(found); input.current?.blur(); return } // keyboard out of the way of the question
+    save()
+  }
+  const save = () => {
     store.addTask(id, draft.trim(), filter === 'all' ? null : filter); setDraft('')
     input.current?.focus() // stay open for the next one
   }
+  const answer = (then: () => void) => { setMatches([]); then() }
   // Focus inside the tap itself, so phones bring the keyboard up straight away.
   const openAdd = () => { input.current?.focus(); setAdding(true) }
   const closeAdd = () => { setAdding(false); setDraft(''); input.current?.blur() }
@@ -1264,6 +1305,10 @@ function ListScreen({ id }: { id: string }) {
         </>
       )}
       {editing && <TaskSheet t={s.tasks[editing.id] ?? editing} readOnly={readOnly} onClose={() => setEditing(null)} />}
+      {matches.length > 0 && (
+        <DuplicateSheet text={draft.trim()} matches={matches} onAdd={() => answer(save)}
+          onSkip={() => answer(() => { setDraft(''); input.current?.focus() })} onClose={() => setMatches([])} />
+      )}
       {share && <ShareSheet list={list} onClose={() => setShare(false)} />}
       {menu && <ListMenu list={list} isOwner={isOwner} onClose={() => setMenu(false)} />}
     </main>
@@ -1827,7 +1872,7 @@ function StatusBar() {
 // dictates, then opens this). "... on the Shopping list" puts it on Shopping; otherwise it goes on
 // "New jobs", which is made the first time. The job is pink or blue by whoever added it.
 const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
-interface Added { taskId: string; text: string; listId: string; listName: string; colour: Colour | undefined }
+interface Added { taskId: string; text: string; listId: string; listName: string; colour: Colour | undefined; like?: { text: string; lists: { id: string; name: string }[] } }
 function SayScreen({ text }: { text: string | null }) {
   const s = useStore()
   const me = store.me()
@@ -1849,8 +1894,9 @@ function SayScreen({ text }: { text: string | null }) {
     const target = list?.id ? list : newJobs
     const listId = target?.id ?? store.createList(NEW_JOBS)
     const colour = store.me()?.colour
+    const found = findSimilar(store.get(), job) // look before adding, so it can't match itself
     const taskId = store.addTask(listId, job, colour ?? null)
-    setAdded({ taskId, text: job, listId, listName: target?.name ?? NEW_JOBS, colour })
+    setAdded({ taskId, text: job, listId, listName: target?.name ?? NEW_JOBS, colour, like: found.length ? { text: found[0].text, lists: [...new Set(found.map(t => t.list_id))].map(id => ({ id, name: store.get().lists[id].name })) } : undefined })
     setMsg(null); setHeard(''); setTyped('')
   }
 
@@ -1883,6 +1929,9 @@ function SayScreen({ text }: { text: string | null }) {
     toast.show('Job removed'); setAdded(null)
   }
   const tint = me?.colour ?? ''
+  // Where the look-alikes are. "Open" is only offered when there's just one list besides the one it went on.
+  const onLists = added?.like?.lists ?? []
+  const others = onLists.filter(l => l.id !== added?.listId)
   return (
     <main className="screen say-screen">
       <button className="back" onClick={() => go('#/')}><Icon d={I.back} size={22} />Job Lists</button>
@@ -1898,10 +1947,12 @@ function SayScreen({ text }: { text: string | null }) {
           </div>
         </div>
       )}
+      {added?.like && <p className="note error">You might already have this: “{added.like.text}” on {onLists.map(l => l.name).join(onLists.length > 2 ? ', ' : ' and ')}. Tap Undo if so.</p>}
       {added && (
         <div className="row-btns">
           <button className="text-btn" onClick={undo}>Undo</button>
           <a className="text-btn" href={`#/list/${added.listId}`}>Open {added.listName}</a>
+          {others.length === 1 && <a className="text-btn" href={`#/list/${others[0].id}`}>Open {others[0].name}</a>}
         </div>
       )}
       <button className={`say-mic ${tint} ${hearing ? 'on' : ''}`} disabled={!s.ready}
