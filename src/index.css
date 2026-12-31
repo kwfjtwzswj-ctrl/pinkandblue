@@ -449,3 +449,16 @@ fieldset:disabled textarea { opacity: .75; }
 .day-toggle { width: 40px; height: 44px; margin-right: -4px; display: flex; align-items: center; justify-content: center; flex: none; color: var(--faint); }
 .day-toggle > span { width: 28px; height: 28px; border-radius: 50%; display: flex; align-items: center; justify-content: center; }
 .day-toggle.on > span { background: var(--ink); color: var(--bg); }
+
+/* ---------- repeating jobs ---------- */
+.job-tile.repeats { flex-basis: 100%; min-height: 46px; padding-top: 6px; padding-bottom: 6px; }
+.repeat-row { width: 100%; text-align: left; }
+.repeat-row .who { flex: none; }
+.repeat-every { display: flex; align-items: flex-end; gap: 8px; }
+.repeat-every .field:first-child { width: 88px; }
+.field select {
+  height: 48px; padding: 0 12px; border: 1.5px solid var(--border); border-radius: 12px; background: var(--bg); color: var(--ink);
+  font: inherit; font-size: calc(16px * var(--text-scale)); font-weight: 400; width: 100%;
+}
+.field select:focus { border-color: var(--ink); outline: none; }
+fieldset:disabled select { opacity: .6; }

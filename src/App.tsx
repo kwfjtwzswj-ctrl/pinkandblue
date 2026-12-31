@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react'
 import { DEMO, PASSKEYS, RECOVERY, deviceName, lastUpdated, listPrefs, store, taskOrder } from './store'
 import { addLook, addSpot, spotAt, type AddLook, type AddSpot } from './addButton'
-import type { Colour, List, Profile, Task, Who } from './types'
+import type { Colour, List, Profile, RepeatFields, RepeatFrom, RepeatUnit, Task, Who } from './types'
+import { dateLabel, isRepeat, isWaiting, localDate, repeatLabel } from './repeat'
 import { UNDO_CHOICES, toast, undoSeconds } from './toast'
 import { MOVE_ORDERS, moveOrder } from './moveOrder'
 import { TEXT_SIZES, textSize } from './textSize'
@@ -9,17 +10,24 @@ import { NEW_JOBS, canListen, listen, parseSpoken } from './voice'
 import { TOP, currentEntries, inMyDay, noteOf, rollover } from './myDay'
 import { PRESETS, applyTheme, contrast, defaultTheme, loadCustomTheme, loadTheme, sameTheme, saveCustomTheme, saveTheme, type Theme } from './theme'
 
+type S = ReturnType<typeof store.get> & {
+  /** Repeating jobs that aren't due yet. They're kept out of `tasks`, so only the Repeating jobs list shows them. */
+  waiting: Task[]
+}
 // Lists and jobs deleted but still inside their undo time are left out everywhere, as if already gone.
-let lastState: ReturnType<typeof store.get> | null = null, lastView: ReturnType<typeof store.get> | null = null
-function view() {
+let lastState: ReturnType<typeof store.get> | null = null, lastView: S | null = null
+function view(): S {
   const s = store.get()
   if (s === lastState) return lastView!
   const gone = new Set(Object.keys(s.pendingDeletes ?? {})), goneTasks = new Set(Object.keys(s.pendingTaskDeletes ?? {}))
   lastState = s
-  lastView = gone.size === 0 && goneTasks.size === 0 ? s : {
+  const tasks = Object.entries(s.tasks).filter(([id, t]) => !gone.has(t.list_id) && !goneTasks.has(id))
+  const today = localDate()
+  lastView = {
     ...s,
     lists: Object.fromEntries(Object.entries(s.lists).filter(([id]) => !gone.has(id))),
-    tasks: Object.fromEntries(Object.entries(s.tasks).filter(([id, t]) => !gone.has(t.list_id) && !goneTasks.has(id))),
+    tasks: Object.fromEntries(tasks.filter(([, t]) => !isWaiting(t, today))),
+    waiting: tasks.map(([, t]) => t).filter(t => isWaiting(t, today)),
   }
   return lastView
 }
@@ -47,6 +55,7 @@ const I = {
   mic: 'M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3',
   up: 'M6 15l6-6 6 6', down: 'M6 9l6 6 6-6',
   cog: 'M12.2 2h-.4a2 2 0 0 0-2 2v.2a2 2 0 0 1-1 1.7l-.4.3a2 2 0 0 1-2 0l-.2-.1a2 2 0 0 0-2.7.7l-.2.4a2 2 0 0 0 .7 2.7l.2.1a2 2 0 0 1 1 1.7v.5a2 2 0 0 1-1 1.7l-.2.1a2 2 0 0 0-.7 2.7l.2.4a2 2 0 0 0 2.7.7l.2-.1a2 2 0 0 1 2 0l.4.3a2 2 0 0 1 1 1.7v.2a2 2 0 0 0 2 2h.4a2 2 0 0 0 2-2v-.2a2 2 0 0 1 1-1.7l.4-.3a2 2 0 0 1 2 0l.2.1a2 2 0 0 0 2.7-.7l.2-.4a2 2 0 0 0-.7-2.7l-.2-.1a2 2 0 0 1-1-1.7v-.5a2 2 0 0 1 1-1.7l.2-.1a2 2 0 0 0 .7-2.7l-.2-.4a2 2 0 0 0-2.7-.7l-.2.1a2 2 0 0 1-2 0l-.4-.3a2 2 0 0 1-1-1.7V4a2 2 0 0 0-2-2zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
+  repeat: 'M4 11V9a3 3 0 0 1 3-3h12M16 3l3 3-3 3M20 13v2a3 3 0 0 1-3 3H5M8 21l-3-3 3-3',
   sun: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4',
   note: 'M5 4h14v11l-5 5H5zM14 20v-5h5M8.5 9h7M8.5 12.5h4',
   pencil: 'M4 20l1-4L16.5 4.5a2 2 0 0 1 3 3L8 19z',
@@ -60,7 +69,6 @@ const Star = ({ on, size = 20 }: { on: boolean; size?: number }) => (
 )
 
 // ---------- which lists show where ----------
-type S = ReturnType<typeof store.get>
 const isArchived = (l: List) => !!l.archived_at
 const isHidden = (s: S, id: string) => s.hidden.includes(id)
 /** Lists that appear on the main Lists screen and in the job views for this person. */
@@ -91,9 +99,6 @@ function useHash() {
 }
 const go = (h: string) => { location.hash = h }
 
-function localDate(d = new Date()) {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-}
 /** Open and due before today. */
 const isOverdue = (t: Task) => !t.done && !!t.due && t.due < localDate()
 /** late: due today or earlier (pink label). overdue: due before today (row pulses red). */
@@ -649,6 +654,11 @@ function JobTiles() {
         <span className="job-tile-name">Overdue</span>
         <span className="meta"><span className="dot" />{nOverdue === 0 ? 'None' : `${nOverdue} to do`}</span>
       </a>
+      {store.repeatsReady() && (
+        <a className="job-tile repeats" href="#/repeating">
+          <Icon d={I.repeat} size={18} width={2} /><span className="grow job-tile-name">Repeating jobs</span><Icon d={I.next} size={16} />
+        </a>
+      )}
     </nav>
   )
 }
@@ -995,7 +1005,8 @@ function Toaster() {
 /** Confirm a permanent delete. Only the list's creator ever gets here. */
 function DeleteSheet({ list, onClose }: { list: List; onClose: () => void }) {
   const s = useStore()
-  const n = Object.values(s.tasks).filter(t => t.list_id === list.id).length
+  const waiting = s.waiting.filter(t => t.list_id === list.id).length
+  const n = Object.values(s.tasks).filter(t => t.list_id === list.id).length + waiting
   const shared = s.members.filter(m => m.list_id === list.id).length > 1
   return (
     <Sheet title={`Delete "${list.name}"?`} onClose={onClose}>
@@ -1007,7 +1018,7 @@ function DeleteSheet({ list, onClose }: { list: List; onClose: () => void }) {
       ) : (
         <>
           <p className="note">
-            This permanently deletes the list and its {n} {n === 1 ? 'job' : 'jobs'}{shared ? ' for everyone on it' : ''}.
+            This permanently deletes the list and its {n} {n === 1 ? 'job' : 'jobs'}{waiting > 0 ? ` (${waiting} repeating and not due yet)` : ''}{shared ? ' for everyone on it' : ''}.
             {undoSeconds() > 0 ? ` You'll have ${undoSeconds()} seconds to undo, then it's gone for good.` : " It can't be undone."}
             {' '}To keep it but put it away, archive it instead.
           </p>
@@ -1113,6 +1124,16 @@ function byOrder(order: string[]) {
   }
 }
 
+/** Tick a job on or off. A repeating one leaves until its next date. */
+const tickJob = (t: Task) => {
+  if (!isRepeat(t)) { store.toggleTask(t); return }
+  const { next, undo } = store.finishRepeat(t.id)
+  toast.show(`Done. Back on ${dateLabel(next)}`, undo)
+}
+const skipJob = (t: Task) => {
+  const { next, undo } = store.finishRepeat(t.id, true)
+  toast.show(`Skipped. Back on ${dateLabel(next)}`, undo)
+}
 const deleteJob = (t: Task) => { store.deleteTask(t.id); toast.show(`Deleted "${t.text}"`, () => store.undoTaskDelete(t.id)) }
 
 function ListScreen({ id }: { id: string }) {
@@ -1307,15 +1328,19 @@ function DayToggle({ t }: { t: Task }) {
 /** Little icons after a job's text: it has a note, it's in My Day (where the row has no My Day button to say so). */
 function JobMarks({ t, hideDay }: { t: Task; hideDay?: boolean }) {
   const s = useStore()
-  const note = !!noteOf(s, t), day = !hideDay && inMyDay(s, t.id)
-  if (!note && !day) return null
+  const note = !!noteOf(s, t), day = !hideDay && inMyDay(s, t.id), repeats = isRepeat(t)
+  if (!note && !day && !repeats) return null
   return (
     <span className="task-marks">
+      {repeats && <span role="img" aria-label={repeatLabel(t)} title={repeatLabel(t)}><Icon d={I.repeat} size={15} width={2} /></span>}
       {note && <span role="img" aria-label="Has notes" title="Has notes"><Icon d={I.note} size={15} width={2} /></span>}
       {day && <span role="img" aria-label="In My Day" title="In My Day"><Icon d={I.sun} size={15} width={2} /></span>}
     </span>
   )
 }
+
+/** Swiping a repeating job off a list only skips this turn. Removing it for good is done from the job itself. */
+const swipeAway = (t: Task) => (isRepeat(t) ? skipJob(t) : deleteJob(t))
 
 // Only one job row is swiped open at a time: opening another closes this one.
 let closeOpenJob: (() => void) | null = null
@@ -1363,7 +1388,7 @@ function useJobSwipe(t: Task, enabled: boolean) {
       if (!st || st.axis !== 'x' || drag === null) { setDrag(null); return }
       const x = drag, w = front.current?.offsetWidth ?? 400
       setDrag(null)
-      if (x < -w * 0.5) { setOpenOnly(false); deleteJob(t) }
+      if (x < -w * 0.5) { setOpenOnly(false); swipeAway(t) }
       else setOpenOnly(x < -44)
     },
     onPointerCancel: () => { g.current = null; setDrag(null) },
@@ -1400,13 +1425,13 @@ function TaskRow({ t, onEdit, listName, selected, onSelect, readOnly, extra }: {
     <li className={`task ${canDelete ? 'swipe' : ''} ${sw.dragging ? 'dragging' : ''} ${t.done ? 'done' : ''} ${overdue ? 'overdue' : ''}`}>
       {canDelete && (
         <div className="under under-right" aria-hidden={!sw.open} style={{ opacity: sw.offset < 0 ? 1 : 0 }}>
-          <button className="under-btn delete" tabIndex={sw.open ? 0 : -1} onClick={() => deleteJob(t)} style={{ width: Math.max(UNDER_JOB, -sw.offset) }}>
-            <Icon d={I.bin} />Delete
+          <button className={`under-btn ${isRepeat(t) ? 'hide' : 'delete'}`} tabIndex={sw.open ? 0 : -1} onClick={() => swipeAway(t)} style={{ width: Math.max(UNDER_JOB, -sw.offset) }}>
+            {isRepeat(t) ? <><Icon d={I.repeat} />Skip</> : <><Icon d={I.bin} />Delete</>}
           </button>
         </div>
       )}
       <div className="task-front swipe-front" ref={sw.front} style={{ transform: sw.offset ? `translateX(${sw.offset}px)` : undefined }} {...sw.handlers}>
-      <button className="check-btn" aria-label={t.done ? `Mark "${t.text}" not done` : `Complete "${t.text}"`} disabled={readOnly} onClick={() => store.toggleTask(t)}>
+      <button className="check-btn" aria-label={t.done ? `Mark "${t.text}" not done` : `Complete "${t.text}"`} disabled={readOnly} onClick={() => tickJob(t)}>
         <span className={`check ${t.who ?? 'none'}`}>{t.done && <Icon d={I.check} size={13} width={3.2} />}</span>
       </button>
       <button className="task-text" onClick={onEdit}>
@@ -1424,7 +1449,9 @@ function TaskRow({ t, onEdit, listName, selected, onSelect, readOnly, extra }: {
       {extra}
       {canDelete && (
         <span className="row-tools">
-          <button className="icon-btn bin" title="Delete job" aria-label={`Delete "${t.text}"`} onClick={() => deleteJob(t)}><Icon d={I.bin} size={18} /></button>
+          {isRepeat(t)
+            ? <button className="icon-btn" title="Skip this time" aria-label={`Skip "${t.text}" this time`} onClick={() => skipJob(t)}><Icon d={I.repeat} size={18} /></button>
+            : <button className="icon-btn bin" title="Delete job" aria-label={`Delete "${t.text}"`} onClick={() => deleteJob(t)}><Icon d={I.bin} size={18} /></button>}
         </span>
       )}
       </div>
@@ -1653,7 +1680,11 @@ function TopPicker({ jobs, again, onPick, onClose }: { jobs: Task[]; again: bool
   )
 }
 
-function TaskSheet({ t, onClose, readOnly }: { t: Task; onClose: () => void; readOnly?: boolean }) {
+function TaskSheet(p: { t: Task; onClose: () => void; readOnly?: boolean }) {
+  return isRepeat(p.t) ? <RepeatSheet {...p} /> : <JobSheet {...p} />
+}
+
+function JobSheet({ t, onClose, readOnly }: { t: Task; onClose: () => void; readOnly?: boolean }) {
   const s = useStore()
   const [text, setText] = useState(t.text)
   const save = () => { if (!readOnly && text.trim() && text.trim() !== t.text) store.updateTask(t.id, { text: text.trim() }) }
@@ -1699,6 +1730,133 @@ function TaskSheet({ t, onClose, readOnly }: { t: Task; onClose: () => void; rea
         {!readOnly && <button type="button" className="day-btn" onClick={() => setMoving(true)}><Icon d={I.move} size={20} />Move</button>}
         <button className="primary">Done</button>
         {!readOnly && <button type="button" className="text-btn danger" onClick={() => { deleteJob(t); onClose() }}>Delete job</button>}
+      </form>
+    </Sheet>
+  )
+}
+
+// ---------- repeating jobs ----------
+const UNITS: RepeatUnit[] = ['day', 'week', 'month', 'year']
+
+/** Every repeating job, whether it's waiting or due. The only place they're added. */
+function RepeatScreen() {
+  const s = useStore()
+  const look = useAddLook()
+  const [adding, setAdding] = useState(false)
+  const [editing, setEditing] = useState<string | null>(null)
+  const jobs = [...s.waiting, ...Object.values(s.tasks).filter(isRepeat)].filter(t => isActive(s, s.lists[t.list_id]))
+    .sort((a, b) => (a.due ?? '').localeCompare(b.due ?? '') || a.text.localeCompare(b.text))
+  const open = jobs.find(t => t.id === editing)
+  return (
+    <main className={`screen lists-screen fab-${look.size}`}>
+      <header className="top">
+        <button className="back" onClick={() => go('#/')}><Icon d={I.back} size={22} />Job Lists</button>
+      </header>
+      <h1>Repeating jobs</h1>
+      <p className="note">Each one turns up on its list when it's due. Tick it there and it's gone until next time.</p>
+      <ul className="lists">
+        {jobs.map(t => (
+          <li key={t.id}>
+            <button className="list-row repeat-row" onClick={() => setEditing(t.id)}>
+              <span className={`who ${t.who ?? 'none'}`} title={whoName(t.who)} />
+              <span className="grow">
+                <span className="list-name">{t.text}</span>
+                <span className="meta">{repeatLabel(t)} · {s.lists[t.list_id].name}</span>
+              </span>
+              <span className={`due ${isWaiting(t) ? '' : 'late'}`}>{isWaiting(t) ? dateLabel(t.due!) : 'On your list'}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {jobs.length === 0 && <p className="note">{s.ready ? 'Nothing here yet. Tap + to add your first one.' : 'Loading…'}</p>}
+      <AddButton look={look} tint={addTint(look, 'all', store.me()?.colour)} onClick={() => setAdding(true)} label="Add a repeating job" />
+      {adding && <RepeatSheet onClose={() => setAdding(false)} />}
+      {open && <RepeatSheet key={open.id} t={open} readOnly={isReadOnly(s.lists[open.list_id])} onClose={() => setEditing(null)} />}
+    </main>
+  )
+}
+
+/** Add a repeating job, or change one. */
+function RepeatSheet({ t, onClose, readOnly }: { t?: Task; onClose: () => void; readOnly?: boolean }) {
+  const s = useStore()
+  const lists = inOrder(s, Object.values(s.lists).filter(l => l.id === t?.list_id || (isActive(s, l) && !isReadOnly(l))))
+  const main = mainList(s)
+  const [text, setText] = useState(t?.text ?? '')
+  const [who, setWho] = useState<Who>(t?.who ?? null)
+  const [every, setEvery] = useState(String(t?.repeat_every ?? 1))
+  const [unit, setUnit] = useState<RepeatUnit>(t?.repeat_unit ?? 'week')
+  const [due, setDue] = useState(t?.due ?? localDate())
+  // Nothing is picked to begin with: each new job asks.
+  const [from, setFrom] = useState<RepeatFrom | null>(t?.repeat_from ?? null)
+  const [listId, setListId] = useState(t?.list_id ?? (lists.some(l => l.id === main?.id) ? main!.id : ''))
+  const [notes, setNotes] = useState(() => (t ? noteOf(s, t) : ''))
+  const n = Number(every)
+  const ok = !!text.trim() && Number.isInteger(n) && n >= 1 && n <= 99 && !!due && !!from && !!listId
+  const isDue = !!t && !isWaiting(t), day = !!t && inMyDay(s, t.id)
+  const save = () => {
+    if (!ok) return
+    const f: RepeatFields = { list_id: listId, text: text.trim(), who, due, repeat_every: n, repeat_unit: unit, repeat_from: from!, notes: notes.trim() }
+    if (!t) {
+      store.addRepeat(f)
+      const where = s.lists[listId]?.name
+      toast.show(due <= localDate() ? `Added. It's on "${where}" now` : `Added. It'll be on "${where}" on ${dateLabel(due)}`)
+      return
+    }
+    if (readOnly) return
+    // Only what changed here, so someone else's change to the rest is kept.
+    const { notes: note, ...rest } = f
+    const patch = Object.fromEntries(Object.entries(rest).filter(([k, v]) => v !== t[k as keyof Task]))
+    if (Object.keys(patch).length) store.updateTask(t.id, patch)
+    if (note !== noteOf(s, t).trim()) store.setNotes(t.id, note)
+  }
+  // Closing a job you're changing keeps your changes, as on any job. Closing a new one drops it.
+  const close = () => { if (t) save(); onClose() }
+  return (
+    <Sheet title={t ? 'Repeating job' : 'New repeating job'} onClose={close}>
+      <form className="stack" onSubmit={e => { e.preventDefault(); if (ok || readOnly) { save(); onClose() } }}>
+        {readOnly && <p className="note">This list is locked or archived, so this job can't be changed.</p>}
+        <fieldset className="stack" disabled={readOnly}>
+          <label className="field">Job<input value={text} maxLength={500} autoFocus={!t} placeholder="Put the bins out" onChange={e => setText(e.target.value)} /></label>
+          <fieldset className="seg">
+            <legend>Whose job</legend>
+            {([null, 'pink', 'blue'] as Who[]).map(w => (
+              <button type="button" key={w ?? 'none'} className={`seg-opt ${w ?? 'none'} ${who === w ? 'on' : ''}`} aria-pressed={who === w} onClick={() => setWho(w)}>
+                <span className="dot" />{w === null ? 'Anyone' : w === 'pink' ? 'Pink' : 'Blue'}
+              </button>
+            ))}
+          </fieldset>
+          <div className="repeat-every">
+            <label className="field">Every<input type="number" inputMode="numeric" min={1} max={99} value={every} onChange={e => setEvery(e.target.value)} /></label>
+            <label className="field grow"><span className="sr-only">Days, weeks, months or years</span>
+              <select value={unit} onChange={e => setUnit(e.target.value as RepeatUnit)}>
+                {UNITS.map(u => <option key={u} value={u}>{n === 1 ? u : `${u}s`}</option>)}
+              </select>
+            </label>
+          </div>
+          <label className="field">{t ? 'Next due' : 'First due'}<input type="date" required value={due} onChange={e => setDue(e.target.value)} /></label>
+          <fieldset className="seg">
+            <legend>Count the next one from</legend>
+            {([['due', 'The due date'], ['done', 'The day I tick it']] as [RepeatFrom, string][]).map(([v, label]) => (
+              <button type="button" key={v} className={`seg-opt all ${from === v ? 'on' : ''}`} aria-pressed={from === v} onClick={() => setFrom(v)}>{label}</button>
+            ))}
+          </fieldset>
+          <label className="field">Goes on
+            <select required value={listId} onChange={e => setListId(e.target.value)}>
+              {!listId && <option value="">Pick a list</option>}
+              {lists.map(l => <option key={l.id} value={l.id}>{l.name}{l.id === main?.id ? ' (main list)' : ''}</option>)}
+            </select>
+          </label>
+          <label className="field">Notes<textarea value={notes} maxLength={5000} placeholder="Anything worth remembering" onChange={e => setNotes(e.target.value)} /></label>
+        </fieldset>
+        {isDue && (
+          <button type="button" className={`day-btn ${day ? 'on' : ''}`} aria-pressed={day} onClick={() => (day ? store.removeFromMyDay(t.id) : store.addToMyDay([t.id]))}>
+            <Icon d={I.sun} size={20} width={2} />{day ? 'In My Day. Tap to remove' : 'Add to My Day'}
+          </button>
+        )}
+        {isDue && !readOnly && <button type="button" className="day-btn" onClick={() => { save(); skipJob(t); onClose() }}><Icon d={I.repeat} size={20} width={2} />Skip this time</button>}
+        <button className="primary" disabled={!ok && !readOnly}>{t ? 'Done' : 'Add repeating job'}</button>
+        {!t && !ok && !!text.trim() && !from && <p className="note">Pick what the next one counts from.</p>}
+        {t && !readOnly && <button type="button" className="text-btn danger" onClick={() => { deleteJob(t); onClose() }}>Delete, and stop repeating</button>}
       </form>
     </Sheet>
   )
@@ -1840,7 +1998,7 @@ function SayScreen({ text }: { text: string | null }) {
   const done = useRef(false)
 
   const save = (said: string) => {
-    const st = store.get()
+    const st = view()
     const lists = Object.values(st.lists).filter(l => isActive(st, l) && !isReadOnly(l))
     const newJobs = lists.find(l => l.name.trim().toLowerCase() === NEW_JOBS.toLowerCase())
     // "New jobs" can be named even before it exists.
@@ -1951,6 +2109,7 @@ export default function App() {
   else if (jobs) body = <JobsScreen colour={jobs} overdue={!!jobsRoute?.[2]} />
   else if (shelf) body = <ShelfScreen kind={shelf} />
   else if (hash === '#/my-day') body = <MyDayScreen />
+  else if (hash === '#/repeating' && store.repeatsReady()) body = <RepeatScreen />
   else if (hash === '#/settings') body = <SettingsScreen />
   else if (hash === '#/list-settings') body = <ListSettingsScreen />
   else body = <ListsScreen />

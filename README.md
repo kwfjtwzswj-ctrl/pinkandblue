@@ -19,7 +19,8 @@ Without a `.env` it runs in demo mode: everything stays on that device and shari
 2. SQL Editor › New query › paste `supabase/schema.sql` › Run.
 3. Authentication › URL Configuration: set Site URL to where the app is hosted.
 4. Run `supabase/notes-my-day.sql` the same way for notes on jobs and My Day. (Until then the app keeps them on each device.)
-5. Copy Project URL and anon public key (Project Settings › API) into `.env` or your host's environment variables.
+5. Run `supabase/repeating-jobs.sql` the same way for the Repeating jobs list, which stays out of sight until then.
+6. Copy Project URL and anon public key (Project Settings › API) into `.env` or your host's environment variables.
 
 ## Home Screen widget (optional)
 
