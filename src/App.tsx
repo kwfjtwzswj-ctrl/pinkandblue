@@ -1872,7 +1872,7 @@ function StatusBar() {
 // dictates, then opens this). "... on the Shopping list" puts it on Shopping; otherwise it goes on
 // "New jobs", which is made the first time. The job is pink or blue by whoever added it.
 const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
-interface Added { taskId: string; text: string; listId: string; listName: string; colour: Colour | undefined; like?: string }
+interface Added { taskId: string; text: string; listId: string; listName: string; colour: Colour | undefined; like?: { text: string; lists: { id: string; name: string }[] } }
 function SayScreen({ text }: { text: string | null }) {
   const s = useStore()
   const me = store.me()
@@ -1894,9 +1894,9 @@ function SayScreen({ text }: { text: string | null }) {
     const target = list?.id ? list : newJobs
     const listId = target?.id ?? store.createList(NEW_JOBS)
     const colour = store.me()?.colour
-    const [like] = findSimilar(store.get(), job) // look before adding, so it can't match itself
+    const found = findSimilar(store.get(), job) // look before adding, so it can't match itself
     const taskId = store.addTask(listId, job, colour ?? null)
-    setAdded({ taskId, text: job, listId, listName: target?.name ?? NEW_JOBS, colour, like: like && `“${like.text}” on ${store.get().lists[like.list_id]?.name}` })
+    setAdded({ taskId, text: job, listId, listName: target?.name ?? NEW_JOBS, colour, like: found.length ? { text: found[0].text, lists: [...new Set(found.map(t => t.list_id))].map(id => ({ id, name: store.get().lists[id].name })) } : undefined })
     setMsg(null); setHeard(''); setTyped('')
   }
 
@@ -1929,6 +1929,9 @@ function SayScreen({ text }: { text: string | null }) {
     toast.show('Job removed'); setAdded(null)
   }
   const tint = me?.colour ?? ''
+  // Where the look-alikes are. "Open" is only offered when there's just one list besides the one it went on.
+  const onLists = added?.like?.lists ?? []
+  const others = onLists.filter(l => l.id !== added?.listId)
   return (
     <main className="screen say-screen">
       <button className="back" onClick={() => go('#/')}><Icon d={I.back} size={22} />Job Lists</button>
@@ -1944,11 +1947,12 @@ function SayScreen({ text }: { text: string | null }) {
           </div>
         </div>
       )}
-      {added?.like && <p className="note error">You might already have this: {added.like}. Tap Undo if so.</p>}
+      {added?.like && <p className="note error">You might already have this: “{added.like.text}” on {onLists.map(l => l.name).join(onLists.length > 2 ? ', ' : ' and ')}. Tap Undo if so.</p>}
       {added && (
         <div className="row-btns">
           <button className="text-btn" onClick={undo}>Undo</button>
           <a className="text-btn" href={`#/list/${added.listId}`}>Open {added.listName}</a>
+          {others.length === 1 && <a className="text-btn" href={`#/list/${others[0].id}`}>Open {others[0].name}</a>}
         </div>
       )}
       <button className={`say-mic ${tint} ${hearing ? 'on' : ''}`} disabled={!s.ready}
