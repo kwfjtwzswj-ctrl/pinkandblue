@@ -545,6 +545,11 @@ function UndoPicker() {
 }
 
 // ---------- lists ----------
+type Share = 'mine' | 'shared' | null
+/** The Mine / Shared pill that's on. Kept while the app is open, so it's still on when you come back from a list. */
+let lastShare: Share = null
+const isShared = (s: S, l: List) => s.members.filter(m => m.list_id === l.id).length > 1
+
 function ListsScreen() {
   const s = useStore()
   const [adding, setAdding] = useState(false)
@@ -557,6 +562,9 @@ function ListsScreen() {
   const all = Object.values(s.lists).sort((a, b) => a.created_at.localeCompare(b.created_at))
   const lists = inOrder(s, all.filter(l => isActive(s, l)))
   const main = mainList(s)
+  const [share, setShare] = useState(lastShare)
+  const toggleShare = (v: Share) => { lastShare = share === v ? null : v; setShare(lastShare); setOpenRow(null) }
+  const shown = share ? lists.filter(l => isShared(s, l) === (share === 'shared')) : lists
   const archivedCount = all.filter(isArchived).length
   const hiddenCount = all.filter(l => !isArchived(l) && isHidden(s, l.id)).length
   const actions: RowActions = {
@@ -568,7 +576,9 @@ function ListsScreen() {
   const create = (e: FormEvent) => {
     e.preventDefault()
     if (!name.trim()) return
-    const id = store.createList(name.trim()); setName(''); setAdding(false); go(`#/list/${id}`)
+    const id = store.createList(name.trim()); setName(''); setAdding(false)
+    if (share === 'shared') lastShare = null // a new list is only yours, so don't leave it filtered out
+    go(`#/list/${id}`)
   }
   return (
     <main className={`screen lists-screen fab-${look.size}`}>
@@ -582,7 +592,7 @@ function ListsScreen() {
       <h1 aria-label="Job Lists"><span className="pink-t">JOB</span><span className="blue-t">LISTS</span></h1>
       <JobTiles />
       <div className="lists-head">
-        <h2>My lists</h2>
+        <h2>Lists</h2>
         <button className="icon-btn" aria-label="Add a list" title="Add a list" onClick={() => setAdding(true)}><Icon d={I.plus} size={24} width={2.6} /></button>
         {lists.length > 0 && <a className="icon-btn" href="#/list-settings" aria-label="List settings" title="List settings"><Icon d={I.cog} size={22} width={2} /></a>}
       </div>
@@ -593,11 +603,21 @@ function ListsScreen() {
           <button className="primary small">Create</button>
         </form>
       )}
+      {lists.length > 0 && (
+        <div className="chips share-chips" role="group" aria-label="Show only">
+          {(['mine', 'shared'] as const).map(v => (
+            <button key={v} className={`chip ${share === v ? 'on all' : ''}`} aria-pressed={share === v} onClick={() => toggleShare(v)}>
+              {v === 'mine' ? 'Mine' : 'Shared'}
+            </button>
+          ))}
+        </div>
+      )}
       <ul className="lists">
-        {lists.map(l => <ListRow key={l.id} l={l} isMain={l.id === main?.id} actions={actions} open={openRow?.id === l.id ? openRow.side : null}
+        {shown.map(l => <ListRow key={l.id} l={l} isMain={l.id === main?.id} actions={actions} open={openRow?.id === l.id ? openRow.side : null}
           onOpen={side => setOpenRow(side ? { id: l.id, side } : null)} />)}
       </ul>
-      {lists.length > 0 && <p className="note swipe-hint">Swipe a list right to archive it, or left to hide or delete it.</p>}
+      {lists.length > 0 && shown.length === 0 && <p className="note">{share === 'shared' ? 'No shared lists yet.' : 'No lists that are only yours.'}</p>}
+      {shown.length > 0 && <p className="note swipe-hint">Swipe a list right to archive it, or left to hide or delete it.</p>}
       {lists.length === 0 && !adding && <p className="note">No lists yet. Tap + to make one, or join your partner's with their invite code.</p>}
       <button className="text-btn muted" onClick={() => setJoining(true)}><Icon d={I.link} size={18} />Join with a code</button>
       {!adding && <QuickAdd lists={lists} main={main} />}
@@ -653,7 +673,7 @@ function JobTiles() {
   )
 }
 
-const MainTag = () => <span className="main-tag" title="Your main list"><Star on size={12} />Main</span>
+const MainTag = () => <span className="main-tag" role="img" aria-label="Main list" title="Your main list"><Star on size={15} /></span>
 
 // ---------- order and main list ----------
 /** Drag the handles to put lists in your own order, and tap a star to make that list your main list. */
