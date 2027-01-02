@@ -323,12 +323,7 @@ fieldset:disabled .seg-opt, fieldset:disabled input { opacity: .6; }
 /* ---------- order and main list ---------- */
 .lists-screen.fab-big { padding-bottom: calc(env(safe-area-inset-bottom) + 104px); }
 .lists-screen.fab-huge { padding-bottom: calc(env(safe-area-inset-bottom) + 120px); }
-.main-tag {
-  display: inline-flex; align-items: center; gap: 3px; margin-left: 8px; padding: 2px 7px 2px 5px; border-radius: 6px;
-  vertical-align: 2px; font-size: calc(11px * var(--text-scale)); font-weight: 700; letter-spacing: .02em;
-  background: var(--soft); color: var(--ink2);
-}
-.main-tag svg { color: #E8A317; }
+.main-tag { display: inline-flex; margin-left: 6px; vertical-align: -1px; color: #E8A317; }
 .arrange-row {
   display: flex; align-items: center; gap: 4px; min-height: 60px; background: var(--bg); position: relative;
 }
@@ -410,6 +405,7 @@ a.text-btn { text-decoration: none; }
 .lists-head .icon-btn { color: var(--ink); }
 .lists-head a.icon-btn { margin-left: auto; margin-right: -8px; color: var(--ink2); }
 .new-list { margin: 4px 0 12px; }
+.share-chips { margin: 2px 0 4px; }
 
 /* ---------- notes and My Day ---------- */
 .field textarea {
